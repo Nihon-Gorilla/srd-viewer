@@ -1,0 +1,21 @@
+# Unity（unity/ をプロジェクトのルートにする）
+unity/[Ll]ibrary/
+unity/[Tt]emp/
+unity/[Oo]bj/
+unity/[Bb]uild/
+unity/[Bb]uilds/
+unity/[Ll]ogs/
+unity/[Uu]ser[Ss]ettings/
+unity/[Mm]emoryCaptures/
+unity/*.csproj
+unity/*.sln
+unity/.vs/
+unity/.idea/
+# 大きいモデルはリポジトリに入れない
+unity/Assets/StreamingAssets/Models/*.glb
+unity/Assets/StreamingAssets/Models/*.gltf
+unity/Assets/StreamingAssets/Models/*.json
+# Python
+__pycache__/
+*.pyc
+out/
