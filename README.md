@@ -25,14 +25,13 @@ Plugin が出るまでは、SRD 抜きで普通のカメラを置いて動作を
 
 ## セットアップ
 
-1. **Unity Hub で Unity 6（LTS）を入れ、「Universal 3D」テンプレートで新規プロジェクト**を、このリポジトリの外（どこでもよい）に作る。
-2. できたプロジェクトの `Packages/` と `ProjectSettings/` を、このリポジトリの `unity/` にコピーする。以後は Unity Hub の「Add」で **`unity/` を開く**（`Assets/SRDViewer` がそのまま入っている）。`Packages/` と `ProjectSettings/` は次の PR でコミットする。
-3. Package Manager の「Add package by name」で `com.unity.cloud.gltfast` を入れる。
-4. Project Settings > Player > Other Settings > Active Input Handling を **Both** にする（エディタが再起動する）。
-5. 新しいシーンで、メニュー **SRDViewer > ビューアをシーンに置く**。
+1. **Unity Hub で Unity 6.3 LTS（6000.3）を入れ（SRD の Plugin が対応をうたうのは 2022.3 / 6 / 6.3 まで）、「Universal 3D」テンプレートで新規プロジェクト**を、このリポジトリの外（どこでもよい）に作る。
+2. できたプロジェクトの `Packages/` と `ProjectSettings/` を、このリポジトリの `unity/` にコピーする。以後は Unity Hub の「Add」で **`unity/` を開く**（`Assets/SRDViewer` がそのまま入っている）。別の場所のプロジェクトを使うときは、`unity/Assets/` の中身をそのプロジェクトの `Assets/` に重ねてコピーする。
+3. エディタに戻ると `Assets/SRDViewer/Setup` が**自動で**glTFast（`com.unity.cloud.gltfast`）を入れ、Active Input Handling を **Both** にする（再起動を聞かれたら「再起動」）。やり直しはメニュー **SRDViewer > プロジェクトを設定**。ビューア本体は glTFast が入るまでコンパイルされない（asmdef の defineConstraints）ので、入る前にエラーは出ない。
+4. 新しいシーンで、メニュー **SRDViewer > ビューアをシーンに置く**。
    - Plugin が無い間: Main Camera を `(0, 0, -0.35)` 付近に置き、`DisplayVolume` の箱が画面に入るようにする。
    - Plugin が来たら: Plugin を入れ、`PortraitSRDisplayManager` をシーンに置いてからメニューを実行し直すと、その下に入る。Run Without をオンにすれば実機なしで確認できる。
-6. `Assets/StreamingAssets/Models/` に `.glb` を置いて再生する。
+5. `Assets/StreamingAssets/Models/` に `.glb` を置いて再生する。
 
 ## Night sim のメッシュを入れる
 
