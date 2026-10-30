@@ -29,7 +29,7 @@ Plugin が出るまでは、SRD 抜きで普通のカメラを置いて動作を
 2. できたプロジェクトの `Packages/` と `ProjectSettings/` を、このリポジトリの `unity/` にコピーする。以後は Unity Hub の「Add」で **`unity/` を開く**（`Assets/SRDViewer` がそのまま入っている）。別の場所のプロジェクトを使うときは、`unity/Assets/` の中身をそのプロジェクトの `Assets/` に重ねてコピーする。
 3. エディタに戻ると `Assets/SRDViewer/Setup` が**自動で**glTFast（`com.unity.cloud.gltfast`）を入れ、Active Input Handling を **Both** にする（再起動を聞かれたら「再起動」）。やり直しはメニュー **SRDViewer > プロジェクトを設定**。ビューア本体は glTFast が入るまでコンパイルされない（asmdef の defineConstraints）ので、入る前にエラーは出ない。
 4. 新しいシーンで、メニュー **SRDViewer > ビューアをシーンに置く**。
-   - Plugin が無い間: Main Camera を箱の正面（少し上から見下ろす位置、near clip 0.01）に自動で寄せる。
+   - Plugin が無い間: 再生すると Main Camera を箱の正面（少し上から見下ろす位置、near clip 0.01）に自動で寄せる（DisplayVolume の Preview Camera）。
    - Plugin が来たら: Plugin を入れ、`PortraitSRDisplayManager` をシーンに置いてからメニューを実行し直すと、その下に入る。Run Without をオンにすれば実機なしで確認できる。
 5. `Assets/StreamingAssets/Models/` に `.glb` を置いて再生する。
 

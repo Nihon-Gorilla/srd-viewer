@@ -14,6 +14,40 @@ namespace SRDViewer
         [Range(0.3f, 1f)] public float margin = 0.9f;
         [Tooltip("モデルの底を箱の底に揃える（ジオラマ向け）。外すと中心を揃える")]
         public bool sitOnFloor = true;
+        [Tooltip("SRD の Prefab の下に無いとき（Plugin が無い間の確認）、再生時に Main Camera を箱の正面へ寄せる")]
+        public bool previewCamera = true;
+        [Tooltip("見下ろす角度 [度]")]
+        public float previewPitch = 20f;
+
+        void Start()
+        {
+            if (previewCamera && !UnderSrdManager()) PlacePreviewCamera();
+        }
+
+        bool UnderSrdManager()
+        {
+            for (var t = transform.parent; t != null; t = t.parent)
+                if (t.name.Contains("SRDisplayManager")) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Main Camera を箱（数 cm〜十数 cm）がちょうど画面に入る距離に置く。
+        /// 既定の near clip（0.3 m）だと箱が切れるので縮める。
+        /// </summary>
+        public void PlacePreviewCamera()
+        {
+            var cam = Camera.main != null ? Camera.main : FindFirstObjectByType<Camera>();
+            if (cam == null) return;
+            var scale = transform.lossyScale.x;
+            var halfHeight = size.y * scale / 2;
+            var distance = halfHeight / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.3f + size.z * scale / 2;
+            var center = transform.position;
+            cam.transform.position = center + Quaternion.Euler(previewPitch, 0f, 0f) * Vector3.back * distance;
+            cam.transform.LookAt(center);
+            cam.nearClipPlane = 0.01f;
+            cam.farClipPlane = 10f;
+        }
 
         /// <summary>
         /// target（ModelRoot の子）を箱に収まるように一様に拡大縮小し、位置を合わせる。
