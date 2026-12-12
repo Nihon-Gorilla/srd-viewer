@@ -250,7 +250,8 @@ async function showPreset() {
   sel.innerHTML = "";
   for (const m of (j.ok ? j.models : [])) { const o = document.createElement("option"); o.value = o.textContent = m; sel.appendChild(o); }
   if (!j.ok) { const o = document.createElement("option"); o.value = ""; o.textContent = j.error; sel.appendChild(o); }
-  if (pid === llm.current) sel.value = llm.model;
+  sel.value = pid === llm.current ? llm.model : p.default_model;
+  if (!sel.value && sel.options.length) sel.selectedIndex = 0;
 }
 setInterval(() => { if (st && st.backend !== llmFor) loadLlm().catch(() => {}); }, 1000);
 
