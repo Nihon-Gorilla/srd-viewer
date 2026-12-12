@@ -142,6 +142,10 @@ namespace SRDViewer
             sb.Append("\"backend\":\"").Append(PublicMode ? "public" : _vrmOpen ? "main" : "").Append("\",");
             sb.Append("\"backendUrl\":\"").Append(Esc(PublicMode ? _pubUrl ?? "" : url)).Append("\",");
             sb.Append("\"listen\":").Append(PublicMode ? (_pubStt ? "true" : "false") : (_sttOpen ? "true" : "false")).Append(',');
+            // 聞く・聞かないの判定を外から測る用（テンポの調べもの）
+            sb.Append("\"dbg\":{\"busy\":").Append(SpeakingNow ? "true" : "false").Append(",\"ring\":").Append(_rCount)
+              .Append(",\"primed\":").Append(_primed ? "true" : "false").Append(",\"sinceAudio\":").Append((Now() - _lastAudioRt).ToString("F2", System.Globalization.CultureInfo.InvariantCulture))
+              .Append(",\"utter\":").Append(_speaking ? "true" : "false").Append("},");
             sb.Append("\"here\":").Append(PublicMode || (_myId != 0 && _owner == _myId) ? "true" : "false").Append(',');
             sb.Append("\"mic\":").Append(MicOn ? "true" : "false").Append(",\"micName\":\"").Append(Esc(_micDev ?? "")).Append("\",");
             string active;
