@@ -60,6 +60,7 @@ namespace SRDViewer
                 if (t != null) _bones[b] = (t, t.localRotation);
             }
             _blinkAt = Time.time + Random.Range(2f, 5f);
+            FindSwapExpressions();
             if (lookTarget == null)
             {
                 var w = GameObject.Find("WatcherAnchor");
@@ -267,13 +268,55 @@ namespace SRDViewer
             _angry = Mathf.Lerp(_angry, M("angry"), a);
             _sad = Mathf.Lerp(_sad, M("sad"), a);
             _relaxed = Mathf.Lerp(_relaxed, M("relaxed"), a);
-            ex.SetWeight(ExpressionKey.Angry, _angry);
-            ex.SetWeight(ExpressionKey.Sad, _sad);
-            ex.SetWeight(ExpressionKey.Relaxed, _relaxed);
-            ex.SetWeight(ExpressionKey.Happy, _happy * 0.9f);
-            ex.SetWeight(ExpressionKey.Surprised, _surprised);
+            ex.SetWeight(ExpressionKey.Angry, Snap(ExpressionKey.Angry, _angry));
+            ex.SetWeight(ExpressionKey.Sad, Snap(ExpressionKey.Sad, _sad));
+            ex.SetWeight(ExpressionKey.Relaxed, Snap(ExpressionKey.Relaxed, _relaxed));
+            ex.SetWeight(ExpressionKey.Happy, Snap(ExpressionKey.Happy, _happy * 0.9f));
+            ex.SetWeight(ExpressionKey.Surprised, Snap(ExpressionKey.Surprised, _surprised));
             ex.SetWeight(ExpressionKey.Aa, _aa * (1 - _happy * 0.3f));
             ex.SetWeight(ExpressionKey.Blink, _happy > 0.5f ? 0 : blink);
+        }
+
+        // 「差し替え型」の表情: まつ毛などの部品を丸ごと頭の中へ引っ込め、代わりに描いた目を前に出す作りのもの
+        // （ぺこら・ころね・サラなどの relaxed。ぺこらはまつ毛 2244 頂点すべてが 5.5cm 奥へ動く）。
+        // 途中の重み（呆れ 0.55 など）だと、まつ毛はもう奥に消え、描いた目はまだ顔の裏で、まつ毛の黒が無い目になる。
+        // こういう表情は 0 か 1 だけにする（0.5 以上なら 1）。
+        readonly HashSet<ExpressionKey> _swap = new HashSet<ExpressionKey>();
+        float Snap(ExpressionKey k, float w) => _swap.Contains(k) ? (w >= 0.5f ? 1f : 0f) : w;
+
+        void FindSwapExpressions()
+        {
+            var obj = _vrm != null ? _vrm.Vrm : null;
+            if (obj == null || obj.Expression == null) return;
+            var list = new (ExpressionKey key, VRM10Expression clip)[] {
+                (ExpressionKey.Relaxed, obj.Expression.Relaxed), (ExpressionKey.Happy, obj.Expression.Happy),
+                (ExpressionKey.Angry, obj.Expression.Angry), (ExpressionKey.Sad, obj.Expression.Sad),
+                (ExpressionKey.Surprised, obj.Expression.Surprised) };
+            foreach (var (key, clip) in list)
+            {
+                if (clip == null) continue;
+                foreach (var b in clip.MorphTargetBindings)
+                {
+                    var t = transform.Find(b.RelativePath);
+                    var smr = t != null ? t.GetComponent<SkinnedMeshRenderer>() : null;
+                    var mesh = smr != null ? smr.sharedMesh : null;
+                    if (mesh == null || b.Index < 0 || b.Index >= mesh.blendShapeCount) continue;
+                    var d = new Vector3[mesh.vertexCount];
+                    mesh.GetBlendShapeFrameVertices(b.Index, mesh.GetBlendShapeFrameCount(b.Index) - 1, d, null, null);
+                    for (var si = 0; si < mesh.subMeshCount && !_swap.Contains(key); si++)
+                    {
+                        var sm = mesh.GetSubMesh(si);
+                        if (sm.vertexCount < 8) continue;
+                        var far = 0;
+                        for (var v = sm.firstVertex; v < sm.firstVertex + sm.vertexCount; v++) if (d[v].magnitude > 0.025f) far++;
+                        if (far >= sm.vertexCount * 0.9f)
+                        {
+                            _swap.Add(key);
+                            Debug.Log($"[SRDViewer] 表情 {key} は差し替え型（{smr.sharedMaterials[Mathf.Min(si, smr.sharedMaterials.Length - 1)].name} を {far}/{sm.vertexCount} 頂点 2.5cm 以上動かす）→ 0 か 1 で使う");
+                        }
+                    }
+                }
+            }
         }
 
         static float Fade(float t, float len) => Mathf.Clamp01((len - t) / (len * 0.3f));
