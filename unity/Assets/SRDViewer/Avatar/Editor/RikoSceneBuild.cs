@@ -94,6 +94,7 @@ namespace SRDViewer.EditorTools
 
             // 2. シェーダー
             MascotBuild.IncludeRuntimeShaders();
+            IncludeLitVariants();
             AssetDatabase.SaveAssets();
 
             // 3. 書き出し
@@ -107,6 +108,41 @@ namespace SRDViewer.EditorTools
             Debug.Log($"[Riko] build {report.summary.result} -> {Output}");
             if (report.summary.result != BuildResult.Succeeded) return 4;
             return 0;
+        }
+
+        /// <summary>
+        /// MToon を持たない VRM（glTF の PBR のまま）は、UniVRM が実行中に URP/Lit で作る。
+        /// URP/Lit の「光る色（_EMISSION）」や「切り抜き・半透明」は、ビルドのどこかのマテリアルで使っていないと
+        /// シェーダーの組み合わせごとビルドから外れ、その部分が真っ黒になる（ぺこらは色を全部エミッシブに入れている）。
+        /// その組み合わせのマテリアルを Resources に置いて、ビルドに残す。
+        /// </summary>
+        static void IncludeLitVariants()
+        {
+            const string dir = "Assets/SRDViewer/Vrm/Resources/RikoLitVariants";
+            Directory.CreateDirectory(dir);
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) { Debug.LogWarning("[Riko] URP/Lit が見つからない"); return; }
+            var n = 0;
+            foreach (var emission in new[] { false, true })
+            foreach (var normal in new[] { false, true })
+            foreach (var surf in new[] { "opaque", "clip", "blend" })
+            {
+                var path = $"{dir}/lit_{(emission ? "em" : "no")}_{(normal ? "nm" : "no")}_{surf}.mat";
+                var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (m == null) { m = new Material(shader); AssetDatabase.CreateAsset(m, path); }
+                m.shader = shader;
+                m.shaderKeywords = new string[0];
+                if (emission) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", Color.white); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive; }
+                if (normal) m.EnableKeyword("_NORMALMAP");
+                m.SetFloat("_Surface", surf == "blend" ? 1 : 0);
+                m.SetFloat("_AlphaClip", surf == "clip" ? 1 : 0);
+                if (surf == "clip") m.EnableKeyword("_ALPHATEST_ON");
+                if (surf == "blend") { m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); m.renderQueue = 3000; }
+                EditorUtility.SetDirty(m);
+                n++;
+            }
+            AssetDatabase.SaveAssets();
+            Debug.Log($"[Riko] URP/Lit の組み合わせを {n} 個ビルドに残す（{dir}）");
         }
     }
 }
