@@ -77,6 +77,7 @@ namespace SRDViewer.Calibration
         void Update()
         {
             if (Input.GetKeyDown(KeyCode.F1)) _show = !_show;
+            if (!_modelChecked) EnsureDeviceModel();
             _session = FindSessionId();
             if (_session < 0)
             {
@@ -87,6 +88,8 @@ namespace SRDViewer.Calibration
             _status = $"session {_session}";
 
             if (!_applied) { ApplySaved(); DumpDeviceInfo(); _applied = true; }
+            if (_modelLogAt == 0) _modelLogAt = Time.unscaledTime + 5f;
+            else if (_modelLogAt > 0 && Time.unscaledTime >= _modelLogAt) { _modelLogAt = -1; LogModel(); }
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-srd-eyediag") >= 0) LogEyeDiag();
             if (!_clipInit) { _clipInit = true; _clip = ReadClipping(); if (Array.IndexOf(Environment.GetCommandLineArgs(), "-srd-noclip") >= 0) SetClipping(false); if (Array.IndexOf(Environment.GetCommandLineArgs(), "-srd-clip") >= 0) SetClipping(true); }
             if (Input.GetKeyDown(KeyCode.K)) SetClipping(!_clip);
@@ -399,6 +402,89 @@ namespace SRDViewer.Calibration
         }
 
         /// <summary>Manager の Settings.DeviceInfo と画面の大きさを Player.log に書く（表示の不具合を調べるため）。</summary>
+        float _modelLogAt;
+        bool _modelChecked;
+        int _fixStep, _fixTries;
+        float _fixAt;
+        System.Threading.Tasks.Task<bool> _reconnect;
+        // 切ってすぐつなぐと SRD の常駐側がまだ前の接続を放していない（1 秒後は ERROR_RUNTIME_FAILURE だった）。
+        // Riko.exe を閉じて開き直す時も 10 秒以上空けると安定していたので、それに合わせる
+        const float ReconnectWait = 12f;
+
+        // Plugin 3.0.0 の取りこぼしの手当て（2026-12-13、5 回に 1 回ほど起きる）。
+        // SRDSession は、作ってすぐ StartAsync の IsRunning() で「もう動いている」と分かると、機種を読む LoadDeviceModel を通らない。
+        // 機種は既定値の SR1 のままになり、据え置き型用の合成（StereoCompositerSystem.SRD）で描かれ、MN1 では一部しか立体に見えない。
+        // つながったら機種を読み直し、違っていたら一度切ってつなぎ直す（つないだまま描き方だけ差し替えると落ちた）。
+        void EnsureDeviceModel()
+        {
+            try
+            {
+                var mb = FindManager(out var t);
+                if (mb == null) return;
+                const BindingFlags F = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                switch (_fixStep)
+                {
+                    case 0:
+                        if (!(t.GetProperty("IsConnectionActive", F)?.GetValue(mb) is bool on && on)) return;
+                        var session = t.GetField("_session", F)?.GetValue(mb);
+                        if (session == null) return;
+                        var st = session.GetType();
+                        var now = st.GetField("_deviceModel", F)?.GetValue(session);
+                        var real = st.GetMethod("LoadDeviceModel", F)?.Invoke(session, null);
+                        if (real == null || real.ToString() == "Unknown") return;
+                        if (Equals(now, real)) { _modelChecked = true; if (_fixTries > 0) { Debug.Log($"[SrdTuner] つなぎ直して機種 {real} になった（{_fixTries} 回目）"); LogModel(); } return; }
+                        if (_fixTries >= 3) { _modelChecked = true; Debug.LogWarning($"[SrdTuner] 3 回つなぎ直しても機種が {now} のまま（本当は {real}）"); return; }
+                        _fixTries++;
+                        Debug.LogWarning($"[SrdTuner] 機種が {now} になっている（本当は {real}）。一度切ってつなぎ直す（{_fixTries} 回目）");
+                        t.GetMethod("Disconnect", F)?.Invoke(mb, null);
+                        _fixStep = 1; _fixAt = Time.unscaledTime + ReconnectWait;
+                        return;
+                    case 1:
+                        if (Time.unscaledTime < _fixAt) return;
+                        _reconnect = t.GetMethod("ConnectAsync", F)?.Invoke(mb, null) as System.Threading.Tasks.Task<bool>;
+                        _fixStep = 2;
+                        return;
+                    case 2:
+                        if (_reconnect != null && !_reconnect.IsCompleted) return;
+                        var ok = _reconnect != null && !_reconnect.IsFaulted && _reconnect.Result;
+                        _reconnect = null;
+                        if (ok) { _fixStep = 0; return; }
+                        if (_fixTries >= 3) { _modelChecked = true; Debug.LogWarning("[SrdTuner] つなぎ直せなかった（3 回）"); return; }
+                        _fixTries++;
+                        Debug.LogWarning($"[SrdTuner] つなぎ直しに失敗。{ReconnectWait} 秒待ってもう一度（{_fixTries} 回目）");
+                        _fixStep = 1; _fixAt = Time.unscaledTime + ReconnectWait;
+                        return;
+                }
+            }
+            catch (Exception e) { _modelChecked = true; Debug.LogWarning("[SrdTuner] 機種の確認に失敗: " + e); }
+        }
+
+        // つないで 5 秒後の機種と表示の組み立て（一部だけ立体になる起動の調べもの）
+        static void LogModel()
+        {
+            try
+            {
+                var mb = FindManager(out var t);
+                if (mb == null) return;
+                const BindingFlags F = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                var session = t.GetField("_session", F)?.GetValue(mb);
+                var model = session?.GetType().GetField("_deviceModel", F)?.GetValue(session);
+                var desc = t.GetField("_description", F)?.GetValue(mb);
+                var sb = new System.Text.StringBuilder($"[SrdTuner] model={model} description:\n");
+                Dump(desc, "desc", sb, 0);
+                Debug.Log(sb.ToString());
+            }
+            catch (Exception e) { Debug.LogWarning("[SrdTuner] model log failed: " + e); }
+        }
+
+        static MonoBehaviour FindManager(out Type type)
+        {
+            foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+                for (var t = mb.GetType(); t != null && t != typeof(MonoBehaviour); t = t.BaseType)
+                    if (t.Name == "SRDManagerBase") { type = t; return mb; }
+            type = null; return null;
+        }
+
         static void DumpDeviceInfo()
         {
             try
@@ -451,7 +537,11 @@ namespace SRDViewer.Calibration
                     var session = t.GetField("_session", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(mb);
                     if (session == null) return -1;
                     var id = session.GetType().GetField("_sessionId", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(session);
-                    var running = session.GetType().GetMethod("IsRunning", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(session, null);
+                    // IsRunning() は呼ばない。あれは「動き出していたら _isRunning を立てる」副作用があり、機種を読む処理（LoadDeviceModel）を通らない。
+                    // Plugin が接続を待っている間にこちらが先に呼ぶと、Plugin の WaitForRunningState が「もう動いている」で素通りし、
+                    // 機種が既定値の SR1 のまま → 据え置き型（SR1/SR2）用の合成で描いて、MN1 では一部しか立体に見えなかった（2026-12-13）。
+                    // 状態はフィールドを読むだけにする。
+                    var running = session.GetType().GetField("_isRunning", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(session);
                     if (id is int i && i >= 0 && (running == null || running is bool b && b)) return i;
                     return -1;
                 }
