@@ -15,7 +15,9 @@ namespace SRDViewer
     ///   GET  /api/chat/{id}       会話の履歴。1 秒ごとに見て、新しい返事が増えたら、そのキャラを今話している相手にする
     ///   GET  /api/vrm/{id}        そのキャラの VRM（RikoCast が落として着せる）
     ///   POST /api/tts             返事の声（VOICEVOX の WAV）。ここで鳴らして口を動かす
-    /// 話しかけるのは riko のブラウザの画面から（ブラウザ側の声は切っておく。二重に鳴るので）。マイクはこの口では使わない。
+    ///   GET/POST /api/stt         聞き取り（riko に faster-whisper を入れているときだけ）。SRD のマイクで区切った 1 発話を WAV で送って文字にし、
+    ///                             POST /api/chat/{id} で今の相手に話しかける
+    /// riko のブラウザの画面からも話しかけられる（ブラウザ側の声は切っておく。二重に鳴るので）。
     /// 返事の頭の [嬉しい] などは表情に、[動作:手を振る] などは動きに使い、字幕と声からは外す。
     /// </summary>
     public partial class RikoLink
@@ -39,8 +41,12 @@ namespace SRDViewer
 
         async Task PublicLoop(string pu, CancellationToken ct)
         {
-            PublicMode = true; _micOn = false;
-            Debug.Log($"[RikoLink] 公開版の riko につながった（{pu}）。話しかけるのは riko のブラウザの画面から");
+            PublicMode = true;
+            _pubUrl = pu;
+            _pubStt = await Answers(pu + "/api/stt", "\"available\":true");
+            Debug.Log(_pubStt ? $"[RikoLink] 公開版の riko につながった（{pu}）。SRD のマイクでも、riko の画面からも話しかけられる"
+                              : $"[RikoLink] 公開版の riko につながった（{pu}）。riko に聞き取りが入っていないので、話しかけるのは riko の画面から（pip install -e \".[stt]\"）");
+            if (_pubStt) _ = PublicSttLoop(pu, ct);
             var chars = new Dictionary<string, PubChar>();
             string active = null;
             var want = Arg("-char");
@@ -60,6 +66,7 @@ namespace SRDViewer
                     if (active == null && chars.Count > 0)
                     {
                         active = want != null && chars.ContainsKey(want) ? want : First(chars.Keys);
+                        _pubActive = active;
                         Show(pu, chars[active]);
                     }
                     // 履歴を見て、返事が増えたキャラを今の相手にし、増えた返事を読む
@@ -72,7 +79,7 @@ namespace SRDViewer
                         if (c.seen < 0) { c.seen = replies.Count; continue; }   // つないだ時にあった分は読まない
                         if (replies.Count < c.seen) c.seen = replies.Count;     // 履歴を消した
                         if (replies.Count == c.seen) continue;
-                        if (active != c.id) { active = c.id; Show(pu, c); }
+                        if (active != c.id) { active = _pubActive = c.id; Show(pu, c); }
                         for (var i = c.seen; i < replies.Count; i++) await Say(pu, c, replies[i], ct);
                         c.seen = replies.Count;
                     }
@@ -118,6 +125,52 @@ namespace SRDViewer
                 await Task.Delay(TimeSpan.FromSeconds(sec + 0.3f), ct);
             }
             catch (Exception e) when (!(e is OperationCanceledException)) { Debug.Log($"[RikoLink] 声を作れない: {e.Message}"); }
+        }
+
+        bool _pubStt;
+        string _pubUrl;
+        volatile string _pubActive;
+        /// <summary>マイクで聞いてよいか。本体なら /ws/stt の口が開いていて自分が持ち主の時、公開版なら riko に聞き取りがある時。</summary>
+        bool CanListen => PublicMode ? _pubStt && _pubActive != null : (_sttOpen && _myId != 0 && _owner == _myId);
+
+        /// <summary>SRD のマイクの 1 発話 → riko の /api/stt で文字 → 今の相手に /api/chat で話しかける。返事は PublicLoop が拾って鳴らす。</summary>
+        async Task PublicSttLoop(string pu, CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                if (!_sttOut.TryDequeue(out var pcm)) { try { await Task.Delay(50, ct); } catch { return; } continue; }
+                try
+                {
+                    var wav = new System.Net.Http.ByteArrayContent(Wav16k(pcm));
+                    wav.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+                    var r = await Http.PostAsync(pu + "/api/stt", wav, ct);
+                    var js = await r.Content.ReadAsStringAsync();
+                    if (!r.IsSuccessStatusCode) { Debug.Log($"[RikoLink] 聞き取りに失敗（{(int)r.StatusCode}）: {js}"); _inbox.Enqueue("{\"_stt\":1,\"t\":\"stt\",\"text\":\"\",\"reason\":\"error\"}"); continue; }
+                    var text = Str(js, "text").Trim();
+                    _inbox.Enqueue("{\"_stt\":1,\"t\":\"stt\",\"text\":\"" + Esc(text) + "\",\"reason\":\"empty\"}");
+                    var cid = _pubActive;
+                    if (text.Length == 0 || cid == null) continue;
+                    var body = new System.Net.Http.StringContent("{\"text\":\"" + Esc(text) + "\"}", Encoding.UTF8, "application/json");
+                    var cr = await Http.PostAsync(pu + "/api/chat/" + Uri.EscapeDataString(cid), body, ct);   // 返事は流れてくる。最後まで読むと履歴に残る
+                    await cr.Content.ReadAsStringAsync();
+                }
+                catch (Exception e) when (!(e is OperationCanceledException)) { Debug.Log($"[RikoLink] 聞き取り・話しかけ: {e.Message}"); }
+            }
+        }
+
+        static string Esc(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ").Replace("\r", "");
+
+        /// <summary>16kHz mono s16le → WAV。</summary>
+        static byte[] Wav16k(byte[] pcm)
+        {
+            var o = new byte[44 + pcm.Length];
+            void S(int at, string v) => Encoding.ASCII.GetBytes(v).CopyTo(o, at);
+            void I(int at, int v) => BitConverter.GetBytes(v).CopyTo(o, at);
+            void H(int at, short v) => BitConverter.GetBytes(v).CopyTo(o, at);
+            S(0, "RIFF"); I(4, 36 + pcm.Length); S(8, "WAVE"); S(12, "fmt "); I(16, 16); H(20, 1); H(22, 1);
+            I(24, MicRate); I(28, MicRate * 2); H(32, 2); H(34, 16); S(36, "data"); I(40, pcm.Length);
+            pcm.CopyTo(o, 44);
+            return o;
         }
 
         readonly object _pubLock = new object();

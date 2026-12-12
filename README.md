@@ -37,10 +37,15 @@ ELF-MN1 に VRM のキャラを全身で立たせて、話しかけると声と�
 
 ### ELF-MN1 のマイクで話す
 
-riko の画面の 🎙 は、ブラウザに選ばれているマイクを使う。ELF-MN1 のマイクで話すなら、ブラウザで選んでおく。
+riko に聞き取りの部品を入れておくと、ELF-MN1 のマイクにそのまま話しかけられる（Riko.exe が聞いて、riko で文字にし、今出ているキャラに話しかける）。
 
-- Chrome: `chrome://settings/content/microphone` の一番上で「Microphone (SR Display MN)」を選ぶ
-- Edge: `edge://settings/content/microphone` で同じく選ぶ
+```powershell
+.venv\Scripts\pip install -e ".[stt]"   # riko のフォルダで。faster-whisper が入る
+```
+
+はじめて聞き取るときに、モデル（約 0.5 GB）を取ってくる。マイクは名前に「SR Display」を含むものを選ぶ（`-mic 名前の一部` で変えられる。`-mic-off` で使わない）。
+
+入れない場合は、riko の画面の 🎙 で話す。ELF-MN1 のマイクを使うなら、ブラウザで選んでおく（Chrome は `chrome://settings/content/microphone`、Edge は `edge://settings/content/microphone` で「Microphone (SR Display MN)」）。
 
 ### VRM
 
@@ -62,7 +67,7 @@ riko の画面の 🎙 は、ブラウザに選ばれているマイクを使う
 
 起動引数: `-riko-public http://127.0.0.1:8796`（riko の場所）、`-char riko`（最初に出すキャラの id）、`-models フォルダ`（VRM を探す場所）
 
-マイクで話しかけるのは riko の画面の 🎙 から（ブラウザの音声認識）。キャラの記憶も riko が持つ。SRD 本体のマイクで直接聞き取る・PC の設定ウィンドウは、作者の手元の本体（非公開）につないだ時だけ（`docs/riko-srd.md`）。
+キャラの記憶は riko が持つ。PC の設定ウィンドウは、いまは作者の手元の本体（非公開）につないだ時だけ（`docs/riko-srd.md`）。
 
 ## 中身
 

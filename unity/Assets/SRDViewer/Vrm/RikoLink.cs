@@ -324,7 +324,7 @@ namespace SRDViewer
                     {
                         Caption("あなた: " + text, 3f); Debug.Log($"[RikoLink] 聞き取り「{text}」");
                         var body = "{\"text\":\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";   // 設定ウィンドウの履歴に出す
-                        _ = Http.PostAsync(url + "/api/srd/heard", new System.Net.Http.StringContent(body, Encoding.UTF8, "application/json"));
+                        if (!PublicMode) _ = Http.PostAsync(url + "/api/srd/heard", new System.Net.Http.StringContent(body, Encoding.UTF8, "application/json"));
                     }
                     else Debug.Log($"[RikoLink] 聞き取れず（{Str(m, "reason")}）");
                 }
@@ -492,7 +492,7 @@ namespace SRDViewer
 
         void OnFrame(float[] f)
         {
-            if (!_micOn || !_sttOpen || _myId == 0 || _owner != _myId) return;
+            if (!_micOn || !CanListen) return;
             float sum = 0; foreach (var v in f) sum += v * v;
             var rms = Mathf.Sqrt(sum / f.Length);
             var th = Mathf.Max(_minRms, _floor * _ratio);
