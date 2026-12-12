@@ -68,6 +68,7 @@
     <h2>会話</h2>
     <div class="row">
       <button class="btn" id="mic" type="button">マイク: …</button>
+      <button class="btn primary" id="claim" type="button" style="display:none">SRD で話す</button>
       <span class="note" id="micNote"></span>
     </div>
     <div id="log"></div>
@@ -188,9 +189,13 @@ function showMic() {
   mic.disabled = !st.micName;
   $("#micNote").textContent = st.backend === "public" && !st.listen
     ? "riko に聞き取りが入っていないので、マイクは使えません（riko のフォルダで pip install -e \".[stt]\"）"
+    : st.backend === "main" && !st.here
+    ? "いまはブラウザの画面が声とマイクの担当です（SRD では鳴らさず、聞きません）。ここで何か操作するか「SRD で話す」を押すと SRD に戻ります"
     : "キャラが話している間は聞きません";
+  $("#claim").style.display = st.backend === "main" && !st.here ? "" : "none";
 }
 $("#mic").onclick = () => st && cmd({op:"mic", on: !st.mic});
+$("#claim").onclick = () => cmd({op:"claim"});
 
 async function poll() {
   try {

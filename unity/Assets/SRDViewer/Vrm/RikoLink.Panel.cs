@@ -142,6 +142,7 @@ namespace SRDViewer
             sb.Append("\"backend\":\"").Append(PublicMode ? "public" : _vrmOpen ? "main" : "").Append("\",");
             sb.Append("\"backendUrl\":\"").Append(Esc(PublicMode ? _pubUrl ?? "" : url)).Append("\",");
             sb.Append("\"listen\":").Append(PublicMode ? (_pubStt ? "true" : "false") : (_sttOpen ? "true" : "false")).Append(',');
+            sb.Append("\"here\":").Append(PublicMode || (_myId != 0 && _owner == _myId) ? "true" : "false").Append(',');
             sb.Append("\"mic\":").Append(MicOn ? "true" : "false").Append(",\"micName\":\"").Append(Esc(_micDev ?? "")).Append("\",");
             string active;
             sb.Append("\"chars\":[");
@@ -195,8 +196,11 @@ namespace SRDViewer
 
         void OnPanel(string m)
         {
+            // 設定画面で操作した = SRD で話したい。ブラウザの画面に移っていた「音の担当」（声を鳴らす・マイクで聞く）を取り戻す
+            if (!PublicMode && _myId != 0 && _owner != _myId) SendVrm("{\"t\":\"claim\"}");
             switch (Str(m, "op"))
             {
+                case "claim": break;
                 case "char": _ = PanelChar_(Str(m, "id")); break;
                 case "say": _ = PanelSay(Str(m, "text").Trim()); break;
                 default: OnSrd(m); break;   // mic / stage / save / reset
