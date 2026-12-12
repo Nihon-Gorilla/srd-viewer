@@ -145,7 +145,11 @@ namespace SRDViewer
             // 聞く・聞かないの判定を外から測る用（テンポの調べもの）
             sb.Append("\"dbg\":{\"busy\":").Append(SpeakingNow ? "true" : "false").Append(",\"ring\":").Append(_rCount)
               .Append(",\"primed\":").Append(_primed ? "true" : "false").Append(",\"sinceAudio\":").Append((Now() - _lastAudioRt).ToString("F2", System.Globalization.CultureInfo.InvariantCulture))
-              .Append(",\"utter\":").Append(_speaking ? "true" : "false").Append("},");
+              .Append(",\"utter\":").Append(_speaking ? "true" : "false")
+              .Append(",\"mic\":").Append(_micRms.ToString("F4", System.Globalization.CultureInfo.InvariantCulture))
+              .Append(",\"level\":").Append(_level.ToString("F4", System.Globalization.CultureInfo.InvariantCulture))
+              .Append(",\"echoPeak\":").Append(_micPeakBusy.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))
+              .Append(",\"barge\":").Append(_bargeOn ? "true" : "false").Append("},");
             sb.Append("\"here\":").Append(PublicMode || (_myId != 0 && _owner == _myId) ? "true" : "false").Append(',');
             sb.Append("\"mic\":").Append(MicOn ? "true" : "false").Append(",\"micName\":\"").Append(Esc(_micDev ?? "")).Append("\",");
             string active;

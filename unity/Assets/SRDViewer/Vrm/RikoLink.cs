@@ -53,6 +53,11 @@ namespace SRDViewer
         // VAD の設定（本体の hello の stt.vad で上書き）
         float _startMs = 120, _endMs = 700, _minMs = 350, _maxMs = 20000, _ratio = 3f, _minRms = 0.012f;
         bool _speaking; float _sp, _sil, _voiced, _floor = 0.004f;
+        // 割り込み（本体の config.stt.barge_in=true で有効。ブラウザの /vrm と同じ考え方）。
+        // キャラが話している間も聞き、こちらの声が barge_ms 続いたら声を止めて本体に /api/interrupt を送る。
+        // ELF-MN1 はスピーカーとマイクが同じ箱なので、話している間はキャラの声の大きさ×echo_ratio より大きい音だけを人の声とみなす。
+        bool _bargeOn, _barged; float _bargeMs = 450, _echoRatio = 4f, _real;
+        volatile float _micRms, _micPeakBusy, _micPeakIdle; float _dropUntil;
         readonly System.Collections.Generic.List<float[]> _pre = new System.Collections.Generic.List<float[]>();
         readonly System.Collections.Generic.List<float[]> _utter = new System.Collections.Generic.List<float[]>();
 
@@ -404,6 +409,7 @@ namespace SRDViewer
 
         void PushPcm(byte[] d)
         {
+            if ((_speaking && _barged) || Now() < _dropUntil) return;   // 割り込んで聞いている間は、届いた声の残りを鳴らさない
             var n = d.Length / 2;
             Interlocked.Add(ref _rxSamples, n);
             lock (_lock)
@@ -505,29 +511,46 @@ namespace SRDViewer
             var voiced = rms > th;
             if (!voiced && !_speaking) _floor = Mathf.Max(0.001f, _floor * 0.995f + Mathf.Min(rms, 0.05f) * 0.005f);
             var busy = SpeakingNow;
+            _micRms = rms;
+            if (busy) _micPeakBusy = Mathf.Max(_micPeakBusy * 0.999f, rms / Mathf.Max(0.002f, _level)); else _micPeakIdle = Mathf.Max(_micPeakIdle * 0.999f, rms);
+            var real = voiced && (!busy || rms > _level * _echoRatio);   // キャラの声の回り込みより大きい = 人の声
             if (!_speaking)
             {
                 _pre.Add(f); if (_pre.Count > 15) _pre.RemoveAt(0);   // 300ms さかのぼって頭を切らない
-                _sp = voiced ? _sp + FrameMs : 0;
+                _sp = (busy && _bargeOn ? real : voiced) ? _sp + FrameMs : 0;
                 if (_sp >= _startMs)
                 {
-                    if (busy) { _sp = 0; return; }   // リコの声を拾っているだけかもしれない
+                    if (busy && !_bargeOn) { _sp = 0; return; }   // リコの声を拾っているだけかもしれない
                     _speaking = true; _utter.Clear(); _utter.AddRange(_pre); _pre.Clear();
-                    _sil = 0; _voiced = _sp;
+                    _sil = 0; _voiced = _sp; _real = _sp; _barged = false;
                     Caption("（聞いてる…）", 30f);
                 }
                 return;
             }
-            if (busy) { _speaking = false; _sp = 0; _utter.Clear(); _capUntil = 0; return; }   // 途中でリコが話し出した → 自分の声が混ざるので捨てる
+            if (busy && !_bargeOn) { _speaking = false; _sp = 0; _utter.Clear(); _capUntil = 0; return; }   // 途中でリコが話し出した → 自分の声が混ざるので捨てる
             _utter.Add(f);
             if (voiced) { _sil = 0; _voiced += FrameMs; } else _sil += FrameMs;
+            if (real) _real += FrameMs;
+            if (busy && _bargeOn && !_barged && _real >= _bargeMs) Barge();
             if (_sil >= _endMs || _utter.Count * FrameMs >= _maxMs) Finish(busy);
+        }
+
+        void Barge()
+        {
+            _barged = true;
+            ClearAudio();
+            Debug.Log($"[RikoLink] 割り込み（人の声 {_real:F0}ms、マイク {_micRms:F3}・キャラの声 {_level:F3}）");
+            if (!PublicMode) _ = Http.PostAsync(url + "/api/interrupt", new System.Net.Http.StringContent("{}", Encoding.UTF8, "application/json"));
+            Caption("（聞いてる…）", 30f);
         }
 
         void Finish(bool busy)
         {
             _speaking = false; _sp = 0;
-            if (_voiced < _minMs || busy) { _capUntil = 0; _utter.Clear(); return; }
+            if (_barged) _dropUntil = Now() + 0.5f;           // 止める前に送られていた声の残りを捨てる
+            var echo = busy && !_barged;                       // 途中からキャラが話し始めた → 拾った声かもしれない
+            _barged = false;
+            if (_voiced < _minMs || echo) { _capUntil = 0; _utter.Clear(); return; }
             var pcm = new byte[_utter.Count * Frame * 2];
             var o = 0;
             var gain = Gain;   // 持ち上げは聞き取りに送る音だけ（声の切れ目の判定は元の音で）
@@ -552,6 +575,9 @@ namespace SRDViewer
             float F(string k, float d) { var x = Regex.Match(s, "\"" + k + "\"\\s*:\\s*([-0-9.eE]+)"); return x.Success && float.TryParse(x.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var r) ? r : d; }
             _startMs = F("start_ms", _startMs); _endMs = F("end_ms", _endMs); _minMs = F("min_ms", _minMs);
             _maxMs = F("max_ms", _maxMs); _ratio = F("ratio", _ratio); _minRms = F("min_rms", _minRms);
+            _bargeMs = F("barge_ms", _bargeMs); _echoRatio = F("echo_ratio", _echoRatio);
+            _bargeOn = Regex.IsMatch(m, "\"barge_in\"\\s*:\\s*true");
+            Debug.Log($"[RikoLink] 割り込み: {(_bargeOn ? "する" : "しない")}（{_bargeMs}ms、回り込み×{_echoRatio}）");
         }
 
         // ───────── 字幕（画面の下の方、画面の面の上 = 二重にならない） ─────────
