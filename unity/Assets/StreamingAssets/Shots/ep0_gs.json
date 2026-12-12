@@ -1,0 +1,137 @@
+{
+  "name": "ep0_gs",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "length": 30,
+  "background": [
+    0.01,
+    0.01,
+    0.02
+  ],
+  "events": [
+    {
+      "t": 0.0,
+      "state": "sleep",
+      "cam": [
+        -35,
+        0,
+        0,
+        1.1
+      ]
+    },
+    {
+      "t": 0.0,
+      "send": "GsFx:materialize:4"
+    },
+    {
+      "t": 0.0,
+      "cam": [
+        -10,
+        0,
+        4,
+        1.0
+      ]
+    },
+    {
+      "t": 0.3,
+      "caption": "粒の雲が…",
+      "captionFor": 2.5
+    },
+    {
+      "t": 4.5,
+      "state": "surprised",
+      "caption": "Gaussian Splatting のまま動いてる",
+      "captionFor": 3.0
+    },
+    {
+      "t": 5.8,
+      "state": "idle",
+      "say": "あ、おかえり。今日もやる？",
+      "speak": true
+    },
+    {
+      "t": 6.0,
+      "cam": [
+        30,
+        0,
+        5,
+        0.9
+      ]
+    },
+    {
+      "t": 9.5,
+      "state": "work",
+      "caption": "Claude Code が作業中…",
+      "captionFor": 2.5
+    },
+    {
+      "t": 12.0,
+      "send": "GsFx:boxes:2.5",
+      "caption": "中身は何十万個の楕円",
+      "captionFor": 2.5
+    },
+    {
+      "t": 12.0,
+      "cam": [
+        -25,
+        0,
+        2.5,
+        0.75
+      ]
+    },
+    {
+      "t": 14.5,
+      "state": "call",
+      "say": "承認お願いします！",
+      "speak": true
+    },
+    {
+      "t": 14.5,
+      "cam": [
+        0,
+        0,
+        1.5,
+        0.8
+      ]
+    },
+    {
+      "t": 18.0,
+      "state": "happy",
+      "say": "ありがと！続けるね",
+      "speak": true
+    },
+    {
+      "t": 18.0,
+      "cam": [
+        40,
+        0,
+        6,
+        1.0
+      ]
+    },
+    {
+      "t": 24.0,
+      "state": "done",
+      "say": "できたよ！",
+      "speak": true
+    },
+    {
+      "t": 24.0,
+      "cam": [
+        -40,
+        0,
+        4,
+        1.0
+      ]
+    },
+    {
+      "t": 27.0,
+      "send": "GsFx:scale:3:1.5"
+    },
+    {
+      "t": 27.0,
+      "send": "GsFx:opacity:0:2"
+    }
+  ]
+}

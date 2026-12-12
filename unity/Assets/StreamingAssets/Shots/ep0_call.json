@@ -1,0 +1,90 @@
+{
+  "name": "ep0_call",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "length": 24,
+  "bubble": false,
+  "background": [
+    0.02,
+    0.02,
+    0.03
+  ],
+  "events": [
+    {
+      "t": 0.0,
+      "state": "sleep",
+      "cam": [
+        -18,
+        0,
+        0
+      ]
+    },
+    {
+      "t": 0.5,
+      "caption": "6インチの箱の中に住んでいる子",
+      "captionFor": 3.5
+    },
+    {
+      "t": 1.0,
+      "cam": [
+        0,
+        0,
+        3.5
+      ]
+    },
+    {
+      "t": 3.5,
+      "state": "surprised"
+    },
+    {
+      "t": 4.8,
+      "state": "idle",
+      "say": "あ、おかえり。今日もやる？",
+      "speak": true
+    },
+    {
+      "t": 8.0,
+      "state": "work",
+      "caption": "Claude Code が作業中…",
+      "captionFor": 3.0
+    },
+    {
+      "t": 11.0,
+      "state": "call",
+      "say": "承認お願いします！",
+      "speak": true
+    },
+    {
+      "t": 11.0,
+      "cam": [
+        14,
+        0,
+        4,
+        0.85
+      ]
+    },
+    {
+      "t": 15.0,
+      "state": "happy",
+      "say": "ありがと！続けるね",
+      "speak": true
+    },
+    {
+      "t": 18.0,
+      "state": "think",
+      "cam": [
+        -14,
+        0,
+        4,
+        0.9
+      ]
+    },
+    {
+      "t": 21.5,
+      "state": "done",
+      "say": "できたよ！",
+      "speak": true
+    }
+  ]
+}

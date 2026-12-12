@@ -1,0 +1,9 @@
+# prepare.py（CPU でよい）
+numpy
+scipy
+pillow
+pycolmap
+rembg
+onnxruntime-gpu[cuda,cudnn]   # GPU が無ければ onnxruntime（CPU、1 コマ 8 秒）
+# train_gs.py は torch（CUDA）と gsplat>=1.0 が要る（gsplat の入った環境）
+opencv-python-headless  # COLMAP 用の画像のコントラスト調整（CLAHE）

@@ -1,0 +1,14 @@
+{
+    "name": "SRDViewer.Editor",
+    "references": ["SRDViewer"],
+    "includePlatforms": ["Editor"],
+    "autoReferenced": false,
+    "defineConstraints": ["SRDVIEWER_GLTFAST"],
+    "versionDefines": [
+        {
+            "name": "com.unity.cloud.gltfast",
+            "expression": "0.0.1",
+            "define": "SRDVIEWER_GLTFAST"
+        }
+    ]
+}

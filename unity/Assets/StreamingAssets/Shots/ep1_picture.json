@@ -1,0 +1,100 @@
+{
+  "name": "ep1_picture",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "length": 25,
+  "background": [
+    0.02,
+    0.02,
+    0.03
+  ],
+  "events": [
+    {
+      "t": 0.0,
+      "image": "picture.png",
+      "state": "idle",
+      "cam": [
+        0,
+        0,
+        0,
+        1.0
+      ],
+      "imageScale": 1.11,
+      "imageShift": -0.056
+    },
+    {
+      "t": 0.0,
+      "send": "GsFx:opacity:0:0"
+    },
+    {
+      "t": 0.3,
+      "caption": "立体ディスプレイに、イラストを1枚入れてみた",
+      "captionFor": 3.0
+    },
+    {
+      "t": 3.0,
+      "cam": [
+        72,
+        0,
+        1.8
+      ]
+    },
+    {
+      "t": 4.2,
+      "caption": "……ペラペラ",
+      "captionFor": 1.5
+    },
+    {
+      "t": 5.6,
+      "cam": [
+        0,
+        0,
+        1.4
+      ]
+    },
+    {
+      "t": 7.2,
+      "imageOut": 1.4
+    },
+    {
+      "t": 7.2,
+      "send": "GsFx:materialize:2.5"
+    },
+    {
+      "t": 9.6,
+      "state": "surprised"
+    },
+    {
+      "t": 10.4,
+      "state": "think",
+      "say": "……え、なにこれ。体がある！",
+      "speak": true
+    },
+    {
+      "t": 13.2,
+      "spin": [
+        360,
+        3.2
+      ],
+      "caption": "くるっ",
+      "captionFor": 1.2
+    },
+    {
+      "t": 16.8,
+      "state": "happy",
+      "say": "うしろもある！ここ、わたしの部屋？",
+      "speak": true
+    },
+    {
+      "t": 20.4,
+      "state": "nod",
+      "say": "……まあいっか。よろしくね！",
+      "speak": true
+    },
+    {
+      "t": 23.4,
+      "state": "happy"
+    }
+  ]
+}

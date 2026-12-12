@@ -1,0 +1,33 @@
+# Unity（unity/ をプロジェクトのルートにする）
+unity/[Ll]ibrary/
+unity/[Tt]emp/
+unity/[Oo]bj/
+unity/[Bb]uild/
+unity/[Bb]uilds/
+unity/[Ll]ogs/
+unity/[Uu]ser[Ss]ettings/
+unity/[Mm]emoryCaptures/
+unity/*.csproj
+unity/*.sln
+unity/.vs/
+unity/.idea/
+# 大きいモデルはリポジトリに入れない
+unity/Assets/StreamingAssets/Models/*.glb
+unity/Assets/StreamingAssets/Models/*.gltf
+unity/Assets/StreamingAssets/Models/*.json
+# Python
+__pycache__/
+*.pyc
+out/
+# 収録（ShotDirector）の書き出し
+unity/Recordings/
+
+# Sony SRD Unity Plugin（使用許諾により再配布しない。各自 xyn.sony.net から入れる）
+unity/Assets/SRDisplayUnityPlugin/
+unity/Assets/SRDisplayUnityPlugin.meta
+unity/Assets/StreamingAssets/SRDisplayUnityPlugin/
+unity/Assets/StreamingAssets/SRDisplayUnityPlugin.meta
+
+# 3DGS（非公開）は Packages に置いたジャンクションで足す（無くても開ける）
+unity/Packages/com.nihongorilla.live3d-gs
+unity/Packages/org.nesnausk.gaussian-splatting
