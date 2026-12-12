@@ -52,6 +52,33 @@ namespace SRDViewer
         [Tooltip("箱に収める時の横幅（身長に対する割合）。T ポーズで広げた腕の幅で小さくならないように")]
         public float fitWidth = 0.4f;
 
+        /// <summary>
+        /// UniVRM は glTF の alphaMode MASK（切り抜き）を URP/Lit の「半透明＋切り抜き」で作る。
+        /// 半透明は奥行きを書かないので、髪や顔の奥が透けて見える。three-vrm と同じく「不透明＋切り抜き」に直す。
+        /// </summary>
+        static void MaskToCutout(GameObject root)
+        {
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+            foreach (var m in r.sharedMaterials)
+            {
+                if (m == null || m.shader == null || m.shader.name != "Universal Render Pipeline/Lit") continue;
+                if (!m.HasProperty("_AlphaClip") || m.GetFloat("_AlphaClip") < 0.5f || m.GetFloat("_Surface") < 0.5f) continue;
+                m.SetFloat("_Surface", 0);
+                m.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                m.EnableKeyword("_ALPHATEST_ON");
+                m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+                m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
+                if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+                if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.Zero);
+                m.SetFloat("_ZWrite", 1);
+                m.SetShaderPassEnabled("DepthOnly", true);
+                m.SetShaderPassEnabled("ShadowCaster", true);
+                m.SetOverrideTag("RenderType", "TransparentCutout");
+                m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
+            }
+        }
+
         public async Task<Bounds?> CreateAsync(int index, Transform parent)
         {
             Vrm10Instance vrm;
@@ -72,6 +99,7 @@ namespace SRDViewer
                 Destroy(vrm.gameObject);
                 return null;
             }
+            MaskToCutout(vrm.gameObject);
             vrm.transform.SetParent(parent, false);
             vrm.transform.localPosition = Vector3.zero;
             vrm.transform.localRotation = Quaternion.Euler(0, 180, 0);
