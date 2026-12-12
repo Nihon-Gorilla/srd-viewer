@@ -98,6 +98,7 @@ namespace SRDViewer
 
             StartMic();
             BuildCaption();
+            StartPanel();
             _cts = new CancellationTokenSource();
             _ = Connect(_cts.Token);
         }
@@ -287,6 +288,7 @@ namespace SRDViewer
         void Update()
         {
             while (_inbox.TryDequeue(out var m)) Handle(m);
+            UpdatePanel();
 
             // 口: 再生している声の大きさ
             if (avatar != null) avatar.Talk = Mathf.Clamp01(_level * 6f);
@@ -323,6 +325,7 @@ namespace SRDViewer
                     if (!string.IsNullOrEmpty(text))
                     {
                         Caption("あなた: " + text, 3f); Debug.Log($"[RikoLink] 聞き取り「{text}」");
+                        Log("you", "🎤 " + text);
                         var body = "{\"text\":\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";   // 設定ウィンドウの履歴に出す
                         if (!PublicMode) _ = Http.PostAsync(url + "/api/srd/heard", new System.Net.Http.StringContent(body, Encoding.UTF8, "application/json"));
                     }
@@ -335,6 +338,7 @@ namespace SRDViewer
             switch (t)
             {
                 case "_pub": ApplyPublic(); break;
+                case "_panel": OnPanel(m); break;
                 case "_open": Debug.Log($"[RikoLink] 本体につながった（{url}）"); _ = AskCast(); break;
                 case "cast": OnCast(m); break;
                 case "srd": OnSrd(m); break;
@@ -351,8 +355,10 @@ namespace SRDViewer
                     break;
                 case "caption":
                     var c = Str(m, "text");
+                    if (Str(m, "kind") == "you") Log("you", c);
                     if (!string.IsNullOrEmpty(c) && Str(m, "kind") != "you")
                     {
+                        Log("her", c, ActiveName());
                         Caption(c, Mathf.Clamp(c.Length * 0.18f, 3f, 12f));
                         if (avatar != null && avatar.State == AvatarState.Sleep) avatar.SetState(AvatarState.Idle);
                     }

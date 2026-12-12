@@ -52,6 +52,17 @@ riko に聞き取りの部品を入れておくと、ELF-MN1 のマイクにそ�
 - riko に登録したキャラの VRM を、Riko.exe が riko から受け取る（`%USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Viewer\vrm-cache` に置く）
 - ほかに眺めたい VRM は `ドキュメント\SRDViewer\Models` に置く（N / P で切り替え）。サンプルの 3 人（VRoid の AvatarSample_A〜C）は [Releases](https://github.com/Nihon-Gorilla/srd-viewer/releases/tag/samples-v1) にあり、`tools\get-samples.ps1` で落とせる
 
+### 設定画面
+
+Riko.exe を起動している間、ブラウザで http://localhost:8096/srd を開くと設定画面が出る（`-panel` を付けて起動すると自動で開く）。
+
+- キャラを呼ぶ（riko に登録した VRM のあるキャラ）
+- 文字で話しかける・会話のログ
+- マイクのオン・オフ
+- SRD の表示（立ち位置・背の高さ・背景・窓・小物）と保存
+
+キャラを作る・声や性格を変えるのは riko の画面で。
+
 ### Riko.exe の操作
 
 | キー | すること |
@@ -65,9 +76,9 @@ riko に聞き取りの部品を入れておくと、ELF-MN1 のマイクにそ�
 | L | 首で見る人を追う / 追わない |
 | S（Enter） | 置き方を保存（次の起動でも使う） |
 
-起動引数: `-riko-public http://127.0.0.1:8796`（riko の場所）、`-char riko`（最初に出すキャラの id）、`-models フォルダ`（VRM を探す場所）
+起動引数: `-riko-public http://127.0.0.1:8796`（riko の場所）、`-panel`（設定画面を開く）、`-char riko`（最初に出すキャラの id）、`-models フォルダ`（VRM を探す場所）
 
-キャラの記憶は riko が持つ。PC の設定ウィンドウは、いまは作者の手元の本体（非公開）につないだ時だけ（`docs/riko-srd.md`）。
+キャラの記憶は riko が持つ。作者の手元の本体（非公開）につないでも、同じ Riko.exe・設定画面で動く（`docs/riko-srd.md`）。
 
 ## 中身
 

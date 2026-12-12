@@ -115,9 +115,12 @@ namespace SRDViewer
         {
             var req = ctx.Request;
             var path = req.Url.AbsolutePath.TrimEnd('/');
-            // ブラウザで開いた別のページから（Origin が付く）は受けない。CORS が無くても text/plain の POST は届くので
-            if (!string.IsNullOrEmpty(req.Headers["Origin"])) { Reply(ctx, 403, "{\"error\":\"ブラウザのページからは使えない\"}"); return; }
+            // ブラウザで開いた別のページから（Origin が付く）は受けない。CORS が無くても text/plain の POST は届くので。
+            // この口が出すページ（/srd の設定画面）からは受ける
+            var origin = req.Headers["Origin"];
+            if (!string.IsNullOrEmpty(origin) && origin != "http://" + req.Headers["Host"]) { Reply(ctx, 403, "{\"error\":\"ブラウザのページからは使えない\"}"); return; }
             if (req.HttpMethod == "OPTIONS") { Reply(ctx, 204, ""); return; }
+            if (Extra != null && Extra(ctx, path)) return;
             if (path == "/states")
             {
                 Reply(ctx, 200, "[\"" + string.Join("\",\"", AvatarController.StateNames) + "\"]");
@@ -162,7 +165,10 @@ namespace SRDViewer
             Reply(ctx, 200, _snapshot);
         }
 
-        static void Reply(HttpListenerContext ctx, int code, string json)
+        /// <summary>ほかの部品がこの口に道を足す（例: RikoLink の設定画面 /srd）。扱ったら true。AvatarServer のスレッドで呼ばれる。</summary>
+        public static Func<HttpListenerContext, string, bool> Extra;
+
+        public static void Reply(HttpListenerContext ctx, int code, string json)
         {
             var bytes = Encoding.UTF8.GetBytes(json);
             var res = ctx.Response;

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>SRD の設定</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; --bg:#16171c; --panel:#20222a; --line:#30333d; --text:#e8e8ee; --sub:#9a9cab; --accent:#ff8fb1; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.7 "Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#666; display:inline-block; margin-right:6px; }
+  .dot.on { background:#5fd38d; }
+  #conn { color:var(--sub); font-size:12px; margin-left:auto; }
+  main { display:grid; grid-template-columns: 300px 1fr 320px; gap:14px; padding:14px; height:calc(100vh - 53px); }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; display:flex; flex-direction:column; min-height:0; }
+  section h2 { font-size:13px; color:var(--sub); font-weight:600; margin:0 0 10px; letter-spacing:.05em; }
+  #chars { overflow:auto; display:flex; flex-direction:column; gap:8px; }
+  .char { border:1px solid var(--line); border-radius:8px; padding:10px 12px; cursor:pointer; background:transparent; color:inherit; text-align:left; font:inherit; }
+  .char:hover { border-color:#4a4e5c; }
+  .char.active { border-color:var(--accent); background:#2a2228; }
+  .char b { display:block; }
+  .char small { color:var(--sub); display:block; line-height:1.5; }
+  .char .now { color:var(--accent); font-size:12px; float:right; }
+  #log { flex:1; overflow:auto; display:flex; flex-direction:column; gap:6px; padding-right:4px; }
+  .msg { max-width:85%; padding:6px 10px; border-radius:10px; white-space:pre-wrap; }
+  .msg.you { align-self:flex-end; background:#2d3442; }
+  .msg.her { align-self:flex-start; background:#2f262b; }
+  .msg .who { display:block; color:var(--sub); font-size:11px; }
+  .msg.sys { align-self:center; color:var(--sub); font-size:12px; background:none; }
+  form#say { display:flex; gap:8px; margin-top:10px; }
+  #text { flex:1; background:#15161b; border:1px solid var(--line); color:inherit; border-radius:8px; padding:8px 10px; font:inherit; }
+  button.btn { background:#2b2e38; color:inherit; border:1px solid var(--line); border-radius:8px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button.btn:hover { border-color:#4a4e5c; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#221; font-weight:600; }
+  .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+  #mic.on { border-color:#5fd38d; color:#5fd38d; }
+  #stage { overflow:auto; }
+  .ctl { margin-bottom:10px; }
+  .ctl label { display:flex; justify-content:space-between; color:var(--sub); font-size:12px; }
+  .ctl label span { color:var(--text); }
+  .ctl input[type=range] { width:100%; accent-color:var(--accent); }
+  .ctl select { width:100%; background:#15161b; color:inherit; border:1px solid var(--line); border-radius:6px; padding:5px; font:inherit; }
+  .chk { display:flex; gap:8px; align-items:center; margin-bottom:6px; }
+  .chk input { accent-color:var(--accent); }
+  .note { color:var(--sub); font-size:12px; }
+  hr { border:0; border-top:1px solid var(--line); margin:12px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SRD の設定</h1>
+  <span id="conn"><span class="dot" id="dot"></span><span id="connText">つないでいる先を探しています…</span></span>
+</header>
+<main>
+  <section>
+    <h2>キャラを呼ぶ</h2>
+    <div id="chars"><div class="note">読み込み中…</div></div>
+    <p class="note" id="charNote"></p>
+  </section>
+
+  <section>
+    <h2>会話</h2>
+    <div class="row">
+      <button class="btn" id="mic" type="button">マイク: …</button>
+      <span class="note" id="micNote"></span>
+    </div>
+    <div id="log"></div>
+    <form id="say">
+      <input id="text" autocomplete="off" placeholder="文字で話しかける（Enter で送る）">
+      <button class="btn primary">送る</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>SRD の表示</h2>
+    <div id="stage"><div class="note">読み込み中…</div></div>
+  </section>
+</main>
+
+<script>
+// Riko.exe が出す設定画面。つないでいる先（本体・公開版の riko）に関係なく、ここで呼ぶ・話す・SRD の表示を変える
+const $ = s => document.querySelector(s);
+const cmd = body => fetch("/api/panel", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)})
+  .then(r => { if (!r.ok) throw new Error(r.status); });
+
+let st = null, built = false, seq = 0, charsKey = "";
+function add(cls, text, who) {
+  const d = document.createElement("div"); d.className = "msg " + cls;
+  if (who) { const w = document.createElement("span"); w.className = "who"; w.textContent = who; d.appendChild(w); }
+  d.appendChild(document.createTextNode(text));
+  const log = $("#log"); log.appendChild(d);
+  while (log.children.length > 200) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+
+function showChars() {
+  const key = JSON.stringify([st.chars, st.active]);
+  if (key === charsKey) return;
+  charsKey = key;
+  const box = $("#chars"); box.innerHTML = "";
+  if (!st.chars.length) box.innerHTML = '<div class="note">VRM のあるキャラがいません。</div>';
+  for (const c of st.chars) {
+    const b = document.createElement("button");
+    b.className = "char" + (c.id === st.active ? " active" : "");
+    b.innerHTML = (c.id === st.active ? '<span class="now">いま</span>' : "") + "<b></b><small></small>";
+    b.querySelector("b").textContent = c.name;
+    b.querySelector("small").textContent = c.tagline;
+    if (c.color) b.style.borderLeft = `4px solid ${c.color}`;
+    b.onclick = () => { if (c.id !== st.active) cmd({op:"char", id:c.id}).catch(e => add("sys", "呼べませんでした: " + e.message)); };
+    box.appendChild(b);
+  }
+  $("#charNote").textContent = st.backend === "public"
+    ? "キャラを作る・声や性格を変えるのは riko の画面で（" + st.backendUrl + "）"
+    : st.backend === "main" ? "キャラを作る・声や性格を変えるのは本体の画面で" : "";
+}
+
+$("#say").onsubmit = e => {
+  e.preventDefault();
+  const t = $("#text").value.trim(); if (!t) return;
+  $("#text").value = "";
+  cmd({op:"say", text:t}).catch(err => add("sys", "送れませんでした: " + err.message));
+};
+
+const CTL = [
+  ["feetZ", "足の位置（奥へ）", -0.03, 0.06, 0.001, v => (v*100).toFixed(1)+" cm"],
+  ["height", "背の高さ", 0.05, 0.14, 0.001, v => (v*100).toFixed(1)+" cm"],
+  ["lean", "後ろへ倒す", -15, 25, 1, v => v.toFixed(0)+"°"],
+  ["feetY", "足の高さ", -0.02, 0.03, 0.001, v => (v*100).toFixed(1)+" cm"],
+  ["light", "背景の明るさ", 0.05, 1.2, 0.05, v => v.toFixed(2)],
+  ["bg", "単色の明るさ", 0, 1, 0.05, v => v.toFixed(2)],
+  ["wallZ", "奥の壁まで", 0.005, 0.12, 0.005, v => (v*100).toFixed(1)+" cm"],
+  ["contrast", "模様の濃さ", 0, 0.6, 0.03, v => v.toFixed(2)],
+];
+const CHK = [["window", "窓（外の風景と床の光）"], ["props", "小物（キャラの前後）"], ["look", "首で見る人を追う"]];
+let sendTimer = 0, pending = {}, holdUntil = 0;
+function send(k, v) {
+  pending[k] = v; clearTimeout(sendTimer); holdUntil = Date.now() + 1500;
+  sendTimer = setTimeout(() => { cmd({op:"stage", ...pending}).catch(() => {}); pending = {}; }, 80);
+}
+function buildStage() {
+  const box = $("#stage"); box.innerHTML = "";
+  const kind = document.createElement("div"); kind.className = "ctl";
+  kind.innerHTML = '<label>背景</label><select id="kind"></select>';
+  box.appendChild(kind);
+  (st.kinds || []).forEach((n, i) => { const o = document.createElement("option"); o.value = i; o.textContent = n; $("#kind").appendChild(o); });
+  $("#kind").onchange = e => send("kind", +e.target.value);
+  for (const [k, label, lo, hi, step, fmt] of CTL) {
+    const d = document.createElement("div"); d.className = "ctl";
+    d.innerHTML = `<label>${label}<span id="v_${k}"></span></label><input type="range" id="r_${k}" min="${lo}" max="${hi}" step="${step}">`;
+    box.appendChild(d);
+    const r = d.querySelector("input");
+    r.oninput = () => { $(`#v_${k}`).textContent = fmt(+r.value); send(k, +r.value); };
+  }
+  box.appendChild(document.createElement("hr"));
+  for (const [k, label] of CHK) {
+    const d = document.createElement("label"); d.className = "chk";
+    d.innerHTML = `<input type="checkbox" id="c_${k}"> ${label}`;
+    box.appendChild(d);
+    d.querySelector("input").onchange = e => send(k, e.target.checked);
+  }
+  box.appendChild(document.createElement("hr"));
+  const row = document.createElement("div"); row.className = "row";
+  row.innerHTML = '<button class="btn primary" id="save">保存</button><button class="btn" id="reset">既定に戻す</button><span class="note" id="saved"></span>';
+  box.appendChild(row);
+  $("#save").onclick = async () => { await cmd({op:"save"}); $("#saved").textContent = "保存しました（次の起動でも使う）"; };
+  $("#reset").onclick = () => cmd({op:"reset"});
+  built = true;
+}
+function showStage() {
+  if (!st.values) return;
+  if (!built) buildStage();
+  if (Date.now() < holdUntil || document.activeElement?.type === "range") return;   // 動かしている最中は上書きしない
+  const v = st.values;
+  $("#kind").value = v.kind ?? 1;
+  for (const [k, , , , , fmt] of CTL) if (k in v) { $(`#r_${k}`).value = v[k]; $(`#v_${k}`).textContent = fmt(+v[k]); }
+  for (const [k] of CHK) if (k in v) $(`#c_${k}`).checked = !!v[k];
+}
+function showMic() {
+  const mic = $("#mic");
+  mic.textContent = !st.micName ? "マイク: 無し" : st.mic ? `マイク: オン（${st.micName}）` : "マイク: オフ";
+  mic.classList.toggle("on", !!st.mic);
+  mic.disabled = !st.micName;
+  $("#micNote").textContent = st.backend === "public" && !st.listen
+    ? "riko に聞き取りが入っていないので、マイクは使えません（riko のフォルダで pip install -e \".[stt]\"）"
+    : "キャラが話している間は聞きません";
+}
+$("#mic").onclick = () => st && cmd({op:"mic", on: !st.mic});
+
+async function poll() {
+  try {
+    st = await (await fetch("/api/panel?since=" + seq)).json();
+    $("#dot").classList.toggle("on", !!st.backend);
+    $("#connText").textContent = st.backend === "main" ? "本体につないでいます" : st.backend === "public" ? "公開版の riko につないでいます" : "つないでいる先を探しています…";
+    for (const e of st.log) add(e.kind, e.text, e.kind === "her" ? e.who : "");
+    seq = st.seq;
+    showChars(); showStage(); showMic();
+  } catch { $("#dot").classList.remove("on"); $("#connText").textContent = "Riko.exe が動いていません"; }
+  setTimeout(poll, 700);
+}
+poll();
+</script>
+</body>
+</html>

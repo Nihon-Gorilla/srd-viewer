@@ -47,8 +47,7 @@ namespace SRDViewer
             Debug.Log(_pubStt ? $"[RikoLink] 公開版の riko につながった（{pu}）。SRD のマイクでも、riko の画面からも話しかけられる"
                               : $"[RikoLink] 公開版の riko につながった（{pu}）。riko に聞き取りが入っていないので、話しかけるのは riko の画面から（pip install -e \".[stt]\"）");
             if (_pubStt) _ = PublicSttLoop(pu, ct);
-            var chars = new Dictionary<string, PubChar>();
-            string active = null;
+            var chars = _pubChars;
             var want = Arg("-char");
             while (!ct.IsCancellationRequested)
             {
@@ -63,11 +62,10 @@ namespace SRDViewer
                         var vrm = Str(m.Value, "vrm");
                         chars[id] = new PubChar { id = id, name = Str(m.Value, "name"), vrm = string.IsNullOrEmpty(vrm) ? id + ".vrm" : vrm };
                     }
-                    if (active == null && chars.Count > 0)
+                    if (_pubActive == null && chars.Count > 0)
                     {
-                        active = want != null && chars.ContainsKey(want) ? want : First(chars.Keys);
-                        _pubActive = active;
-                        Show(pu, chars[active]);
+                        _pubActive = want != null && chars.ContainsKey(want) ? want : First(chars.Keys);
+                        Show(pu, chars[_pubActive]);
                     }
                     // 履歴を見て、返事が増えたキャラを今の相手にし、増えた返事を読む
                     foreach (var c in chars.Values)
@@ -79,7 +77,7 @@ namespace SRDViewer
                         if (c.seen < 0) { c.seen = replies.Count; continue; }   // つないだ時にあった分は読まない
                         if (replies.Count < c.seen) c.seen = replies.Count;     // 履歴を消した
                         if (replies.Count == c.seen) continue;
-                        if (active != c.id) { active = _pubActive = c.id; Show(pu, c); }
+                        if (_pubActive != c.id) { _pubActive = c.id; Show(pu, c); }
                         for (var i = c.seen; i < replies.Count; i++) await Say(pu, c, replies[i], ct);
                         c.seen = replies.Count;
                     }
@@ -110,6 +108,7 @@ namespace SRDViewer
             }
             var plain = Regex.Replace(text, "\\[[^\\[\\]]*\\]", "").Trim();
             if (plain.Length == 0) return;
+            Log("her", plain, c.name);
             _inbox.Enqueue("{\"t\":\"_pub\"}");   // 下の値はメインのスレッドで当てる
             lock (_pubLock) { _pubMood = mood; _pubGesture = gesture; _pubCaption = plain; }
             try
@@ -128,6 +127,7 @@ namespace SRDViewer
         }
 
         bool _pubStt;
+        readonly Dictionary<string, PubChar> _pubChars = new Dictionary<string, PubChar>();
         string _pubUrl;
         volatile string _pubActive;
         /// <summary>マイクで聞いてよいか。本体なら /ws/stt の口が開いていて自分が持ち主の時、公開版なら riko に聞き取りがある時。</summary>
