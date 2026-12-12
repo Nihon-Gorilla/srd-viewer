@@ -1,0 +1,181 @@
+{
+  "name": "story01_window",
+  "model": "scientist_bust",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "length": 25.1,
+  "background": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "events": [
+    {
+      "t": 0.0,
+      "state": "idle",
+      "cam": [
+        0.0,
+        27.0,
+        0,
+        1.0
+      ]
+    },
+    {
+      "t": 0.0,
+      "sway": [
+        2.5,
+        1.5,
+        1.0,
+        0.1
+      ]
+    },
+    {
+      "t": 0.0,
+      "send": "Window:black"
+    },
+    {
+      "t": 0.0,
+      "send": "Window:emerge:0:0.01"
+    },
+    {
+      "t": 0.0,
+      "send": "Window:behind:0.6"
+    },
+    {
+      "t": 0.0,
+      "send": "Window:clip:peek"
+    },
+    {
+      "t": 1.4,
+      "send": "Window:knock:0.5",
+      "caption": "コン",
+      "captionFor": 0.8
+    },
+    {
+      "t": 1.4,
+      "send": "Window:sfx:se_knock:0.6"
+    },
+    {
+      "t": 2.6,
+      "send": "Window:knock:0.7",
+      "caption": "コン、コン",
+      "captionFor": 1.0
+    },
+    {
+      "t": 2.6,
+      "send": "Window:sfx:se_knock:0.8"
+    },
+    {
+      "t": 3.0,
+      "send": "Window:knock:0.7"
+    },
+    {
+      "t": 3.0,
+      "send": "Window:sfx:se_knock:0.8"
+    },
+    {
+      "t": 4.4,
+      "send": "Window:knock:1.3",
+      "caption": "ドンッ",
+      "captionFor": 1.0
+    },
+    {
+      "t": 4.4,
+      "send": "Window:sfx:se_knock:1.0"
+    },
+    {
+      "t": 4.6,
+      "send": "Window:clip:keyB:once"
+    },
+    {
+      "t": 4.6,
+      "send": "Window:reveal:0.5"
+    },
+    {
+      "t": 4.6,
+      "send": "Window:pulse:3:white"
+    },
+    {
+      "t": 5.042,
+      "send": "Window:sfx:se_knock:0.7"
+    },
+    {
+      "t": 5.332,
+      "send": "Window:sfx:se_knock:0.6"
+    },
+    {
+      "t": 7.242,
+      "send": "Window:sfx:se_wonder:0.8",
+      "caption": "……？",
+      "captionFor": 1.4
+    },
+    {
+      "t": 9.917,
+      "send": "Window:clip:dissolve:once"
+    },
+    {
+      "t": 9.917,
+      "send": "Window:sfx:se_sparkle:0.8"
+    },
+    {
+      "t": 9.917,
+      "send": "GsFx:opacity:0:0"
+    },
+    {
+      "t": 9.917,
+      "send": "Window:head:0.03:0.01"
+    },
+    {
+      "t": 10.217,
+      "send": "GsFx:materialize:2.0"
+    },
+    {
+      "t": 10.217,
+      "send": "Window:emerge:1:2.4"
+    },
+    {
+      "t": 10.217,
+      "send": "Window:pulse:0.8"
+    },
+    {
+      "t": 11.717,
+      "send": "Window:clip:lower"
+    },
+    {
+      "t": 13.117,
+      "sway": [
+        3.5,
+        2.0,
+        1.0,
+        2.0
+      ]
+    },
+    {
+      "t": 13.117,
+      "state": "surprised",
+      "say": "わっ！？",
+      "speak": true
+    },
+    {
+      "t": 14.317,
+      "state": "idle"
+    },
+    {
+      "t": 14.317,
+      "send": "Live3D:look:3.6"
+    },
+    {
+      "t": 18.117,
+      "state": "think",
+      "say": "ここ……どこ？ 窓の、外？",
+      "speak": true
+    },
+    {
+      "t": 21.317,
+      "state": "happy",
+      "say": "えっと……はじめまして、こんにちは！",
+      "speak": true
+    }
+  ]
+}

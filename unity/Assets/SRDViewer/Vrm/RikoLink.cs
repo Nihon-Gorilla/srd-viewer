@@ -1,0 +1,636 @@
+using System;
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace SRDViewer
+{
+    /// <summary>
+    /// SRD のリコを、リコの本体（local-companion、http://127.0.0.1:8795）につなぐ。ブラウザの /vrm 画面と同じ口を使う。
+    ///   /ws/vrm : 本体 → 声（PCM s16le 24kHz mono）・字幕・感情（表情）・動作・割り込み。ここで鳴らし、声の大きさで口を動かす
+    ///   /ws/stt : マイクの声を 1 発話ずつ（PCM s16le 16kHz mono）送る。本体の faster-whisper が文字にし、LLM が返事をして声が返る
+    /// 記憶・人格・LLM・読み上げは本体のもの（リコの記憶 data/memory/riko.db を使う）。
+    /// 本体は音を鳴らす画面（owner）の声だけを聞くので、つないだら owner を取る（ブラウザの /vrm を開いていても声はこちらで鳴る）。
+    /// マイクは発話の区切り（VAD）をブラウザと同じやり方でここで取る。リコが話している間は聞かない（スピーカーの声を拾わないため）。
+    /// 公開版の riko（:8796）にもつなげる（RikoLink.Public.cs。文字のチャットに合わせて声・表情・キャラの着せ替え）。
+    /// 起動引数: -riko-url http://127.0.0.1:8795（本体の場所）、-riko-public http://127.0.0.1:8796（公開版の riko だけを見る）、-char キャラの id（公開版で最初に出すキャラ）、-mic 名前の一部（使うマイク。既定は SR Display のマイク）、-mic-gain 倍率（既定 4）、-no-riko（つながない）
+    /// </summary>
+    public partial class RikoLink : MonoBehaviour
+    {
+        public string url = "http://127.0.0.1:8795";
+        public AvatarController avatar;
+        public VrmRig rig;
+
+        ClientWebSocket _vrm, _stt;
+        CancellationTokenSource _cts;
+        readonly ConcurrentQueue<string> _inbox = new ConcurrentQueue<string>();
+        readonly ConcurrentQueue<byte[]> _sttOut = new ConcurrentQueue<byte[]>();
+        int _myId, _owner;
+        volatile bool _vrmOpen, _sttOpen;
+
+        // ── 声の再生（24kHz を出力のサンプルレートへ線形補間） ──
+        const int InRate = 24000;
+        readonly object _lock = new object();
+        float[] _ring = new float[InRate * 120];
+        int _rHead, _rCount;
+        double _frac;
+        bool _primed;
+        volatile float _level;
+        int _outRate;
+        AudioSource _src;
+
+        // ── マイク ──
+        string _micDev;
+        AudioClip _mic;
+        int _micPos;
+        const int MicRate = 16000, Frame = 320, FrameMs = 20;
+        readonly float[] _frame = new float[Frame];
+        int _frameFill;
+        // VAD の設定（本体の hello の stt.vad で上書き）
+        float _startMs = 120, _endMs = 700, _minMs = 350, _maxMs = 20000, _ratio = 3f, _minRms = 0.012f;
+        bool _speaking; float _sp, _sil, _voiced, _floor = 0.004f;
+        readonly System.Collections.Generic.List<float[]> _pre = new System.Collections.Generic.List<float[]>();
+        readonly System.Collections.Generic.List<float[]> _utter = new System.Collections.Generic.List<float[]>();
+
+        // ── 字幕 ──
+        TextMesh _cap;
+        float _capUntil;
+        float _actUntil;
+
+        // 本体につなぐ時は、起動直後にほかの子を出さず、本体からキャラが届くのを 5 秒まで待つ
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void HoldFirstModel()
+        {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-no-riko") < 0) ModelLibrary.HoldStartSeconds = 5f;
+        }
+
+        static string Arg(string name)
+        {
+            var a = Environment.GetCommandLineArgs();
+            var i = Array.IndexOf(a, name);
+            return i >= 0 && i + 1 < a.Length ? a[i + 1] : null;
+        }
+
+        void Start()
+        {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-no-riko") >= 0) { enabled = false; return; }
+            url = (Arg("-riko-url") ?? url).TrimEnd('/');
+            if (avatar == null) avatar = GetComponent<AvatarController>();
+            // 古い仕組み（tools/avatar の相棒サーバー :8097）の声・マイク・入力欄は、こちらとぶつかる（口・Enter・V）ので止める
+            foreach (var mb in GetComponents<MonoBehaviour>())
+            {
+                var n = mb.GetType().Name;
+                if (n == "AvatarVoice" || n == "AvatarMic" || n == "AvatarChatInput") mb.enabled = false;
+            }
+
+            _outRate = AudioSettings.outputSampleRate;
+            var go = new GameObject("RikoVoice");
+            go.transform.SetParent(transform, false);
+            _src = go.AddComponent<AudioSource>();
+            _src.clip = AudioClip.Create("silence", 1024, 1, _outRate, false);
+            _src.loop = true; _src.spatialBlend = 0; _src.playOnAwake = false;
+            go.AddComponent<RikoLinkTap>().link = this;
+            _src.Play();
+
+            StartMic();
+            BuildCaption();
+            _cts = new CancellationTokenSource();
+            _ = Connect(_cts.Token);
+        }
+
+        /// <summary>
+        /// つなぐ先を決める。local-companion（記憶・マイクつき。/ws/vrm）か、公開版の riko（https://github.com/Nihon-Gorilla/riko。
+        /// HTTP だけ。RikoLink.Public.cs）。-riko-public URL なら公開版だけを見る。どちらも無ければ 3 秒ごとに探す。
+        /// </summary>
+        async Task Connect(CancellationToken ct)
+        {
+            var pub = Arg("-riko-public");
+            var told = false;
+            while (!ct.IsCancellationRequested)
+            {
+                if (pub == null && await Answers(url + "/api/live/status"))
+                {
+                    _ = VrmLoop(ct);
+                    _ = SttLoop(ct);
+                    return;
+                }
+                var pu = (pub ?? PublicUrl).TrimEnd('/');
+                if (await Answers(pu + "/api/status", "\"version\""))
+                {
+                    _ = PublicLoop(pu, ct);
+                    return;
+                }
+                if (!told) { Debug.Log($"[RikoLink] 本体（{url}）も公開版の riko（{pu}）も見つからない。3 秒ごとに探す"); told = true; }
+                try { await Task.Delay(3000, ct); } catch { return; }
+            }
+        }
+
+        static async Task<bool> Answers(string u, string mustContain = null)
+        {
+            try
+            {
+                var s = await Http.GetStringAsync(u);
+                return mustContain == null || s.Contains(mustContain);
+            }
+            catch { return false; }
+        }
+
+        void OnDestroy()
+        {
+            _cts?.Cancel();
+            if (_mic != null) Microphone.End(_micDev);
+        }
+
+        // ───────── 本体との WebSocket ─────────
+
+        async Task VrmLoop(CancellationToken ct)
+        {
+            var wsUrl = url.Replace("http://", "ws://").Replace("https://", "wss://") + "/ws/vrm";
+            var warned = false;
+            while (!ct.IsCancellationRequested)
+            {
+                using (var ws = new ClientWebSocket())
+                {
+                    try
+                    {
+                        await ws.ConnectAsync(new Uri(wsUrl), ct);
+                        _vrm = ws; _vrmOpen = true; warned = false;
+                        _inbox.Enqueue("{\"t\":\"_open\"}");
+                        await SendText(ws, "{\"t\":\"ready\",\"audio\":true,\"visible\":true}", ct);
+                        var buf = new byte[1 << 16];
+                        var acc = new System.IO.MemoryStream();
+                        while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+                        {
+                            var r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), ct);
+                            if (r.MessageType == WebSocketMessageType.Close) break;
+                            acc.Write(buf, 0, r.Count);
+                            if (!r.EndOfMessage) continue;
+                            var data = acc.ToArray(); acc.SetLength(0);
+                            if (r.MessageType == WebSocketMessageType.Binary) PushPcm(data);
+                            else _inbox.Enqueue(Encoding.UTF8.GetString(data));
+                        }
+                    }
+                    catch (Exception e) when (!(e is OperationCanceledException))
+                    {
+                        if (!warned) { Debug.Log($"[RikoLink] 本体（{url}）につながらない。3 秒ごとに試す: {e.Message}"); warned = true; }
+                    }
+                    finally { _vrmOpen = false; _vrm = null; _inbox.Enqueue("{\"t\":\"_closed\"}"); }
+                }
+                try { await Task.Delay(3000, ct); } catch { }
+            }
+        }
+
+        async Task SttLoop(CancellationToken ct)
+        {
+            var wsUrl = url.Replace("http://", "ws://").Replace("https://", "wss://") + "/ws/stt";
+            while (!ct.IsCancellationRequested)
+            {
+                if (!_vrmOpen || _myId == 0) { try { await Task.Delay(500, ct); } catch { } continue; }
+                using (var ws = new ClientWebSocket())
+                {
+                    try
+                    {
+                        await ws.ConnectAsync(new Uri(wsUrl), ct);
+                        _stt = ws; _sttOpen = true;
+                        await SendText(ws, "{\"t\":\"hello\",\"cid\":" + _myId + "}", ct);
+                        var recv = SttRecv(ws, ct);
+                        while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested && _vrmOpen)
+                        {
+                            if (_sttOut.TryDequeue(out var pcm))
+                                await ws.SendAsync(new ArraySegment<byte>(pcm), WebSocketMessageType.Binary, true, ct);
+                            else await Task.Delay(30, ct);
+                            if (recv.IsCompleted) break;
+                        }
+                    }
+                    catch (Exception e) when (!(e is OperationCanceledException)) { Debug.Log($"[RikoLink] 聞き取りの口: {e.Message}"); }
+                    finally { _sttOpen = false; _stt = null; }
+                }
+                try { await Task.Delay(1500, ct); } catch { }
+            }
+        }
+
+        async Task SttRecv(ClientWebSocket ws, CancellationToken ct)
+        {
+            var buf = new byte[1 << 14];
+            try
+            {
+                while (ws.State == WebSocketState.Open)
+                {
+                    var r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), ct);
+                    if (r.MessageType == WebSocketMessageType.Close) break;
+                    _inbox.Enqueue("{\"_stt\":1," + Encoding.UTF8.GetString(buf, 0, r.Count).TrimStart('{'));
+                }
+            }
+            catch { }
+        }
+
+        static Task SendText(ClientWebSocket ws, string s, CancellationToken ct) =>
+            ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(s)), WebSocketMessageType.Text, true, ct);
+
+        void SendVrm(string s)
+        {
+            var ws = _vrm;
+            if (ws != null && ws.State == WebSocketState.Open) _ = SendText(ws, s, CancellationToken.None);
+        }
+
+        // ───────── キャラ（メインのキャラの VRM を着せる） ─────────
+
+        static readonly System.Net.Http.HttpClient Http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        RikoCast _cast;
+
+        async Task AskCast()
+        {
+            try { _inbox.Enqueue("{\"t\":\"cast\"," + (await Http.GetStringAsync(url + "/api/cast")).TrimStart().TrimStart('{')); }
+            catch (Exception e) { Debug.Log($"[RikoLink] キャラの一覧を読めない: {e.Message}"); }
+        }
+
+        void OnCast(string m)
+        {
+            // members の中で main が true のもの（中に {} を持たない平らな形）
+            var mm = Regex.Match(m, "\\{[^{}]*\"main\"\\s*:\\s*true[^{}]*\\}");
+            if (!mm.Success) return;
+            var o = mm.Value;
+            if (_cast == null) _cast = GetComponent<RikoCast>() ?? gameObject.AddComponent<RikoCast>();
+            _cast.Want(url, Str(o, "model"), Str(o, "model_name"), Str(o, "name"));
+        }
+
+        // ───────── PC の設定ウィンドウ（本体の /srd）からの指示 ─────────
+
+        public bool Connected => _vrmOpen;
+        public bool MicOn => _micOn && _mic != null;
+        public string MicName => _micDev;
+        bool _micOn = Array.IndexOf(Environment.GetCommandLineArgs(), "-mic-off") < 0;
+
+        void OnSrd(string m)
+        {
+            var stage = GetComponent<RikoStage>();
+            switch (Str(m, "op"))
+            {
+                case "mic":
+                    _micOn = Regex.IsMatch(m, "\"on\"\\s*:\\s*true");
+                    if (!_micOn) { _speaking = false; _utter.Clear(); _sp = 0; }
+                    Debug.Log($"[RikoLink] マイク {(_micOn ? "オン" : "オフ")}");
+                    break;
+                case "stage": if (stage != null) stage.SetFromJson(m); break;
+                case "save": if (stage != null) stage.Save(); break;
+                case "reset": if (stage != null) stage.ResetValues(); break;
+            }
+            if (stage != null) stage.MarkDirty();
+        }
+
+        // ───────── 本体からのメッセージ ─────────
+
+        void Update()
+        {
+            while (_inbox.TryDequeue(out var m)) Handle(m);
+
+            // 口: 再生している声の大きさ
+            if (avatar != null) avatar.Talk = Mathf.Clamp01(_level * 6f);
+            if (rig == null) rig = GetComponentInChildren<VrmRig>();
+            if (rig != null && Time.time > _actUntil && _actExpr != null) { foreach (var k in _actExpr) rig.moodExpr.Remove(k); _actExpr = null; ApplyMood(); }
+
+            // 1 回の返事ごとに、受け取った声と鳴らした長さを記録（確かめる用）
+            if (_rxSamples > 0 && !SpeakingNow)
+            {
+                Debug.Log($"[RikoLink] 声を受け取り {_rxSamples / (float)InRate:F1} 秒、鳴らした {_played / (float)_outRate:F1} 秒");
+                Interlocked.Exchange(ref _rxSamples, 0); _played = 0;
+            }
+            PumpMic();
+            if (_cap != null) _cap.gameObject.SetActive(Time.time < _capUntil);
+        }
+
+        System.Collections.Generic.Dictionary<string, float> _mood = new System.Collections.Generic.Dictionary<string, float>();
+        System.Collections.Generic.List<string> _actExpr;
+
+        void ApplyMood()
+        {
+            if (rig == null) return;
+            foreach (var kv in _mood) if (_actExpr == null || !_actExpr.Contains(kv.Key)) rig.moodExpr[kv.Key] = kv.Value;
+        }
+
+        void Handle(string m)
+        {
+            if (m.StartsWith("{\"_stt\":1"))
+            {
+                var tt = Str(m, "t");
+                if (tt == "stt")
+                {
+                    var text = Str(m, "text");
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        Caption("あなた: " + text, 3f); Debug.Log($"[RikoLink] 聞き取り「{text}」");
+                        var body = "{\"text\":\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";   // 設定ウィンドウの履歴に出す
+                        _ = Http.PostAsync(url + "/api/srd/heard", new System.Net.Http.StringContent(body, Encoding.UTF8, "application/json"));
+                    }
+                    else Debug.Log($"[RikoLink] 聞き取れず（{Str(m, "reason")}）");
+                }
+                else if (tt == "stt_state" && m.Contains("\"ok\":false")) Debug.Log($"[RikoLink] 聞き取りが使えない: {Str(m, "error")}");
+                return;
+            }
+            var t = Str(m, "t");
+            switch (t)
+            {
+                case "_pub": ApplyPublic(); break;
+                case "_open": Debug.Log($"[RikoLink] 本体につながった（{url}）"); _ = AskCast(); break;
+                case "cast": OnCast(m); break;
+                case "srd": OnSrd(m); break;
+                case "_closed": _myId = 0; break;
+                case "hello":
+                    _myId = Int(m, "client_id"); _owner = Int(m, "owner");
+                    ReadVad(m);
+                    if (_owner != _myId) SendVrm("{\"t\":\"claim\"}");
+                    Debug.Log($"[RikoLink] 画面 #{_myId}（音の担当 #{_owner}）。マイク: {(_micDev ?? "無し")}");
+                    break;
+                case "owner":
+                    _owner = Int(m, "id");
+                    if (_owner != _myId) Debug.Log($"[RikoLink] 音の担当が別の画面 #{_owner} になった（この画面は声を鳴らさず、聞かない）");
+                    break;
+                case "caption":
+                    var c = Str(m, "text");
+                    if (!string.IsNullOrEmpty(c) && Str(m, "kind") != "you")
+                    {
+                        Caption(c, Mathf.Clamp(c.Length * 0.18f, 3f, 12f));
+                        if (avatar != null && avatar.State == AvatarState.Sleep) avatar.SetState(AvatarState.Idle);
+                    }
+                    break;
+                case "emotion":
+                    _mood = Expr(m);
+                    if (rig != null) { foreach (var k in new[] { "happy", "angry", "sad", "relaxed", "surprised" }) if (!_mood.ContainsKey(k)) rig.moodExpr.Remove(k); }
+                    ApplyMood();
+                    break;
+                case "action":
+                {
+                    var ex = Expr(m);
+                    if (rig != null && ex.Count > 0)
+                    {
+                        _actExpr = new System.Collections.Generic.List<string>(ex.Keys);
+                        foreach (var kv in ex) rig.moodExpr[kv.Key] = kv.Value;
+                        _actUntil = Time.time + Mathf.Max(0.5f, Int(m, "hold_ms", 2500) / 1000f);
+                    }
+                    Gesture(Str(m, "id"));
+                    break;
+                }
+                case "gesture": Gesture(Str(m, "g")); break;
+                case "interrupt": ClearAudio(); break;
+                case "state":
+                    if (Str(m, "phase") == "idle" && avatar != null) avatar.SetState(AvatarState.Idle);
+                    break;
+            }
+        }
+
+        // 本体の動作名 → このビュアーの動き（骨の動き。VRMA の再生は無い）
+        void Gesture(string id)
+        {
+            if (avatar == null || string.IsNullOrEmpty(id)) return;
+            id = id.ToLowerInvariant();
+            if (id.Contains("wave") || id.Contains("bye") || id.Contains("call")) avatar.SetState(AvatarState.Call, 2.5f);
+            else if (id.Contains("nod")) avatar.SetState(AvatarState.Nod, 1.3f);
+            else if (id.Contains("clap") || id.Contains("jump") || id.Contains("happy") || id.Contains("cheer")) avatar.SetState(AvatarState.Happy, 1.8f);
+            else if (id.Contains("think")) avatar.SetState(AvatarState.Think, 3f);
+            else if (id.Contains("surpr")) avatar.SetState(AvatarState.Surprised, 1.2f);
+        }
+
+        // ───────── 声の再生 ─────────
+
+        void PushPcm(byte[] d)
+        {
+            var n = d.Length / 2;
+            Interlocked.Add(ref _rxSamples, n);
+            lock (_lock)
+            {
+                for (var i = 0; i < n; i++)
+                {
+                    var v = (short)(d[2 * i] | (d[2 * i + 1] << 8)) / 32768f;
+                    if (_rCount == _ring.Length) { _rHead = (_rHead + 1) % _ring.Length; _rCount--; }
+                    _ring[(_rHead + _rCount) % _ring.Length] = v;
+                    _rCount++;
+                }
+            }
+        }
+
+        void ClearAudio() { lock (_lock) { _rCount = 0; _primed = false; } }
+
+        volatile float _lastAudioRt = -10f;
+        int _rxSamples, _played;
+
+        // オーディオのスレッドから呼ばれる
+        internal void Fill(float[] data, int channels)
+        {
+            var step = (double)InRate / _outRate;
+            float sum = 0; int got = 0;
+            lock (_lock)
+            {
+                if (!_primed && _rCount >= InRate * 12 / 100) _primed = true;   // 120ms たまってから鳴らし始める（途切れ防止）
+                for (var i = 0; i < data.Length; i += channels)
+                {
+                    float v = 0;
+                    if (_primed && _rCount > 1)
+                    {
+                        var a = _ring[_rHead]; var b = _ring[(_rHead + 1) % _ring.Length];
+                        v = a + (b - a) * (float)_frac;
+                        _frac += step;
+                        while (_frac >= 1 && _rCount > 1) { _frac -= 1; _rHead = (_rHead + 1) % _ring.Length; _rCount--; }
+                        got++; _played++;
+                    }
+                    else if (_primed) { _primed = false; _rCount = 0; }
+                    for (var c = 0; c < channels; c++) data[i + c] = v;
+                    sum += v * v;
+                }
+            }
+            _level = got > 0 ? Mathf.Sqrt(sum / Mathf.Max(1, data.Length / channels)) : 0f;
+            if (got > 0) _lastAudioRt = Now();
+        }
+
+        static readonly System.Diagnostics.Stopwatch _sw = System.Diagnostics.Stopwatch.StartNew();
+        static float Now() => (float)_sw.Elapsed.TotalSeconds;
+        bool SpeakingNow => _rCount > 0 || Now() - _lastAudioRt < 0.6f;
+
+        // ───────── マイクと発話の区切り（ブラウザの /vrm と同じやり方） ─────────
+
+        void StartMic()
+        {
+            var devs = Microphone.devices;
+            if (devs.Length == 0) { Debug.Log("[RikoLink] マイクが無い（声で話しかけられない）"); return; }
+            var want = Arg("-mic") ?? "SR Display";
+            _micDev = Array.Find(devs, d => d.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0) ?? devs[0];
+            _mic = Microphone.Start(_micDev, true, 4, MicRate);
+            _micPos = 0;
+            Debug.Log($"[RikoLink] マイク「{_micDev}」（候補: {string.Join(" / ", devs)}）");
+        }
+
+        float[] _micBuf = new float[MicRate * 4];
+        // マイクの音を持ち上げる（Windows のマイクブーストの代わり）。-mic-gain で変える。既定 4 倍
+        float _gain = -1;
+        float Gain { get { if (_gain < 0) _gain = float.TryParse(Arg("-mic-gain"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var g) && g > 0 ? g : 4f; return _gain; } }
+        void PumpMic()
+        {
+            if (_mic == null) return;
+            var pos = Microphone.GetPosition(_micDev);
+            if (pos < 0 || pos == _micPos) return;
+            var len = _mic.samples;
+            var n = (pos - _micPos + len) % len;
+            if (n <= 0) return;
+            var tmp = new float[n];
+            if (_micPos + n <= len) _mic.GetData(tmp, _micPos);
+            else
+            {
+                var a = new float[len - _micPos]; _mic.GetData(a, _micPos);
+                var b = new float[n - a.Length]; _mic.GetData(b, 0);
+                Array.Copy(a, tmp, a.Length); Array.Copy(b, 0, tmp, a.Length, b.Length);
+            }
+            _micPos = pos;
+            foreach (var s in tmp)
+            {
+                _frame[_frameFill++] = s;
+                if (_frameFill == Frame) { OnFrame((float[])_frame.Clone()); _frameFill = 0; }
+            }
+        }
+
+        void OnFrame(float[] f)
+        {
+            if (!_micOn || !_sttOpen || _myId == 0 || _owner != _myId) return;
+            float sum = 0; foreach (var v in f) sum += v * v;
+            var rms = Mathf.Sqrt(sum / f.Length);
+            var th = Mathf.Max(_minRms, _floor * _ratio);
+            var voiced = rms > th;
+            if (!voiced && !_speaking) _floor = Mathf.Max(0.001f, _floor * 0.995f + Mathf.Min(rms, 0.05f) * 0.005f);
+            var busy = SpeakingNow;
+            if (!_speaking)
+            {
+                _pre.Add(f); if (_pre.Count > 15) _pre.RemoveAt(0);   // 300ms さかのぼって頭を切らない
+                _sp = voiced ? _sp + FrameMs : 0;
+                if (_sp >= _startMs)
+                {
+                    if (busy) { _sp = 0; return; }   // リコの声を拾っているだけかもしれない
+                    _speaking = true; _utter.Clear(); _utter.AddRange(_pre); _pre.Clear();
+                    _sil = 0; _voiced = _sp;
+                    Caption("（聞いてる…）", 30f);
+                }
+                return;
+            }
+            if (busy) { _speaking = false; _sp = 0; _utter.Clear(); _capUntil = 0; return; }   // 途中でリコが話し出した → 自分の声が混ざるので捨てる
+            _utter.Add(f);
+            if (voiced) { _sil = 0; _voiced += FrameMs; } else _sil += FrameMs;
+            if (_sil >= _endMs || _utter.Count * FrameMs >= _maxMs) Finish(busy);
+        }
+
+        void Finish(bool busy)
+        {
+            _speaking = false; _sp = 0;
+            if (_voiced < _minMs || busy) { _capUntil = 0; _utter.Clear(); return; }
+            var pcm = new byte[_utter.Count * Frame * 2];
+            var o = 0;
+            var gain = Gain;   // 持ち上げは聞き取りに送る音だけ（声の切れ目の判定は元の音で）
+            float peak = 0; foreach (var fr in _utter) foreach (var v in fr) peak = Mathf.Max(peak, Mathf.Abs(v));
+            var norm = peak > 0 ? Mathf.Clamp(0.6f / peak, 1f, gain * 2f) : 1f;
+            foreach (var fr in _utter)
+                foreach (var v in fr)
+                {
+                    var s = (short)Mathf.Clamp(v * norm * 32767f, -32768, 32767);
+                    pcm[o++] = (byte)(s & 0xff); pcm[o++] = (byte)((s >> 8) & 0xff);
+                }
+            _utter.Clear();
+            _sttOut.Enqueue(pcm);
+            Caption("（聞き取り中…）", 10f);
+        }
+
+        void ReadVad(string m)
+        {
+            var vm = Regex.Match(m, "\"vad\"\\s*:\\s*\\{([^}]*)\\}");
+            if (!vm.Success) return;
+            var s = vm.Groups[1].Value;
+            float F(string k, float d) { var x = Regex.Match(s, "\"" + k + "\"\\s*:\\s*([-0-9.eE]+)"); return x.Success && float.TryParse(x.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var r) ? r : d; }
+            _startMs = F("start_ms", _startMs); _endMs = F("end_ms", _endMs); _minMs = F("min_ms", _minMs);
+            _maxMs = F("max_ms", _maxMs); _ratio = F("ratio", _ratio); _minRms = F("min_rms", _minRms);
+        }
+
+        // ───────── 字幕（画面の下の方、画面の面の上 = 二重にならない） ─────────
+
+        void BuildCaption()
+        {
+            const float PanelH = 0.1233f, PanelD = 0.0575f;
+            var parent = transform.parent != null ? transform.parent : transform;
+            var go = new GameObject("RikoCaption");
+            go.transform.SetParent(parent, false);
+            const float y = 0.018f;
+            go.transform.localPosition = new Vector3(0, y, y * PanelD / PanelH - 0.0005f);
+            go.transform.localRotation = Quaternion.Euler(Mathf.Atan2(PanelD, PanelH) * Mathf.Rad2Deg, 0, 0);
+            _cap = go.AddComponent<TextMesh>();
+            _cap.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            go.GetComponent<MeshRenderer>().sharedMaterial = _cap.font.material;
+            _cap.fontSize = 48; _cap.characterSize = 0.0004f;
+            _cap.anchor = TextAnchor.LowerCenter; _cap.alignment = TextAlignment.Center;
+            _cap.color = new Color(1f, 1f, 1f);
+            go.SetActive(false);
+        }
+
+        void Caption(string text, float seconds)
+        {
+            if (_cap == null) return;
+            _cap.text = Wrap(text, 18);
+            _capUntil = Time.time + seconds;
+        }
+
+        static string Wrap(string s, int n)
+        {
+            var sb = new StringBuilder();
+            var line = 0;
+            foreach (var ch in s)
+            {
+                if (ch == '\n') { line = 0; sb.Append(ch); continue; }
+                if (line >= n) { sb.Append('\n'); line = 0; }
+                sb.Append(ch); line++;
+            }
+            return sb.ToString();
+        }
+
+        // ───────── 小さな JSON 読み ─────────
+
+        static string Str(string json, string key)
+        {
+            var m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+            return m.Success ? Unescape(m.Groups[1].Value) : "";
+        }
+
+        static int Int(string json, string key, int d = 0)
+        {
+            var m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*(-?\\d+)");
+            return m.Success ? int.Parse(m.Groups[1].Value) : d;
+        }
+
+        static System.Collections.Generic.Dictionary<string, float> Expr(string json)
+        {
+            var d = new System.Collections.Generic.Dictionary<string, float>();
+            var m = Regex.Match(json, "\"expr\"\\s*:\\s*\\{([^}]*)\\}");
+            if (!m.Success) return d;
+            foreach (Match kv in Regex.Matches(m.Groups[1].Value, "\"(\\w+)\"\\s*:\\s*([-0-9.eE]+)"))
+                if (float.TryParse(kv.Groups[2].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v))
+                    d[kv.Groups[1].Value.ToLowerInvariant()] = v;
+            return d;
+        }
+
+        static string Unescape(string s)
+        {
+            if (s.IndexOf('\\') < 0) return s;
+            var sb = new StringBuilder();
+            for (var i = 0; i < s.Length; i++)
+            {
+                var c = s[i];
+                if (c != '\\' || i + 1 >= s.Length) { sb.Append(c); continue; }
+                var e = s[++i];
+                switch (e)
+                {
+                    case 'n': sb.Append('\n'); break;
+                    case 't': sb.Append('\t'); break;
+                    case 'u' when i + 4 < s.Length: sb.Append((char)Convert.ToInt32(s.Substring(i + 1, 4), 16)); i += 4; break;
+                    default: sb.Append(e); break;
+                }
+            }
+            return sb.ToString();
+        }
+    }
+}

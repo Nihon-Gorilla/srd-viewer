@@ -1,0 +1,18 @@
+{
+    "name": "SRDViewer.Vrm",
+    "references": ["SRDViewer", "SRDViewer.Avatar", "VRM10", "UniGLTF", "UniGLTF.Utils", "UniHumanoid", "VRM10.MToon10", "FastSpringBone10"],
+    "autoReferenced": true,
+    "defineConstraints": ["SRDVIEWER_GLTFAST", "SRDVIEWER_VRM"],
+    "versionDefines": [
+        {
+            "name": "com.unity.cloud.gltfast",
+            "expression": "0.0.1",
+            "define": "SRDVIEWER_GLTFAST"
+        },
+        {
+            "name": "com.vrmc.vrm",
+            "expression": "0.0.1",
+            "define": "SRDVIEWER_VRM"
+        }
+    ]
+}

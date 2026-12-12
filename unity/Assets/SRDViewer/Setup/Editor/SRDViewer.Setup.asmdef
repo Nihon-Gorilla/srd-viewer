@@ -1,0 +1,6 @@
+{
+    "name": "SRDViewer.Setup",
+    "references": [],
+    "includePlatforms": ["Editor"],
+    "autoReferenced": false
+}

@@ -1,0 +1,13 @@
+{
+    "name": "SRDViewer.Avatar",
+    "references": ["SRDViewer"],
+    "autoReferenced": true,
+    "defineConstraints": ["SRDVIEWER_GLTFAST"],
+    "versionDefines": [
+        {
+            "name": "com.unity.cloud.gltfast",
+            "expression": "0.0.1",
+            "define": "SRDVIEWER_GLTFAST"
+        }
+    ]
+}

@@ -1,0 +1,23 @@
+{
+    "name": "SRDViewer.Live3D",
+    "references": ["SRDViewer", "SRDViewer.Avatar", "SRDViewer.Splat", "GaussianSplatting", "Live3D"],
+    "autoReferenced": true,
+    "defineConstraints": ["SRDVIEWER_GLTFAST", "SRDVIEWER_GS", "SRDVIEWER_LIVE3D"],
+    "versionDefines": [
+        {
+            "name": "com.unity.cloud.gltfast",
+            "expression": "0.0.1",
+            "define": "SRDVIEWER_GLTFAST"
+        },
+        {
+            "name": "org.nesnausk.gaussian-splatting",
+            "expression": "0.0.1",
+            "define": "SRDVIEWER_GS"
+        },
+        {
+            "name": "com.nihongorilla.live3d-gs",
+            "expression": "0.0.1",
+            "define": "SRDVIEWER_LIVE3D"
+        }
+    ]
+}

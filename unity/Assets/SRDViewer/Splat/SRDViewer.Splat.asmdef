@@ -1,0 +1,18 @@
+{
+    "name": "SRDViewer.Splat",
+    "references": ["SRDViewer", "SRDViewer.Avatar", "GaussianSplatting"],
+    "autoReferenced": true,
+    "defineConstraints": ["SRDVIEWER_GLTFAST", "SRDVIEWER_GS"],
+    "versionDefines": [
+        {
+            "name": "com.unity.cloud.gltfast",
+            "expression": "0.0.1",
+            "define": "SRDVIEWER_GLTFAST"
+        },
+        {
+            "name": "org.nesnausk.gaussian-splatting",
+            "expression": "0.0.1",
+            "define": "SRDVIEWER_GS"
+        }
+    ]
+}
