@@ -35,6 +35,13 @@ ELF-MN1 に VRM のキャラを全身で立たせて、話しかけると声と�
 
    riko が見つかると、キャラの VRM を riko から受け取って SRD に立たせる。riko の画面でキャラに話しかけると、その子に着せ替わり、返事を声と表情で返す
 
+### ELF-MN1 のマイクで話す
+
+riko の画面の 🎙 は、ブラウザに選ばれているマイクを使う。ELF-MN1 のマイクで話すなら、ブラウザで選んでおく。
+
+- Chrome: `chrome://settings/content/microphone` の一番上で「Microphone (SR Display MN)」を選ぶ
+- Edge: `edge://settings/content/microphone` で同じく選ぶ
+
 ### VRM
 
 - riko に登録したキャラの VRM を、Riko.exe が riko から受け取る（`%USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Viewer\vrm-cache` に置く）
