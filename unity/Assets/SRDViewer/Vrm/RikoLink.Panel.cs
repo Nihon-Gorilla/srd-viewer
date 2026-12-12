@@ -74,6 +74,7 @@ namespace SRDViewer
                 res.OutputStream.Close();
                 return true;
             }
+            if (path == "/api/llm" || path == "/api/llm/key" || path == "/api/llm/models") { ProxyLlm(ctx, path); return true; }
             if (path != "/api/panel") return false;
             if (req.HttpMethod == "POST")
             {
@@ -104,6 +105,29 @@ namespace SRDViewer
             }
             AvatarServer.Reply(ctx, 200, sb.ToString());
             return true;
+        }
+
+        /// <summary>LLM のつなぎ先の設定は本体（/api/srd/llm…）に渡す。キーは中継するだけで、ここには残さない。公開版の riko は riko の画面で。</summary>
+        void ProxyLlm(HttpListenerContext ctx, string path)
+        {
+            if (PublicMode || !_vrmOpen) { AvatarServer.Reply(ctx, 409, "{\"ok\":false,\"error\":\"本体につないでいる時だけ\"}"); return; }
+            var req = ctx.Request;
+            var target = url + "/api/srd" + path.Substring(4) + req.Url.Query;
+            try
+            {
+                var msg = new System.Net.Http.HttpRequestMessage(new System.Net.Http.HttpMethod(req.HttpMethod), target);
+                if (req.HttpMethod == "POST")
+                {
+                    if (!(req.ContentType ?? "").StartsWith("application/json")) { AvatarServer.Reply(ctx, 415, "{\"ok\":false}"); return; }
+                    string body;
+                    using (var r = new StreamReader(req.InputStream, Encoding.UTF8)) body = r.ReadToEnd();
+                    if (body.Length > 2000) { AvatarServer.Reply(ctx, 400, "{\"ok\":false}"); return; }
+                    msg.Content = Json(body);
+                }
+                var res = Http.SendAsync(msg).Result;
+                AvatarServer.Reply(ctx, (int)res.StatusCode, res.Content.ReadAsStringAsync().Result);
+            }
+            catch (Exception e) { AvatarServer.Reply(ctx, 502, "{\"ok\":false,\"error\":\"" + Esc(e.GetBaseException().Message) + "\"}"); }
         }
 
         // ───────── メインのスレッド ─────────

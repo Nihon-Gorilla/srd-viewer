@@ -16,7 +16,7 @@
   main { display:grid; grid-template-columns: 300px 1fr 320px; gap:14px; padding:14px; height:calc(100vh - 53px); }
   section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; display:flex; flex-direction:column; min-height:0; }
   section h2 { font-size:13px; color:var(--sub); font-weight:600; margin:0 0 10px; letter-spacing:.05em; }
-  #chars { overflow:auto; display:flex; flex-direction:column; gap:8px; }
+  #chars { overflow:auto; flex:0 1 auto; max-height:45vh; display:flex; flex-direction:column; gap:8px; }
   .char { border:1px solid var(--line); border-radius:8px; padding:10px 12px; cursor:pointer; background:transparent; color:inherit; text-align:left; font:inherit; }
   .char:hover { border-color:#4a4e5c; }
   .char.active { border-color:var(--accent); background:#2a2228; }
@@ -45,6 +45,7 @@
   .chk { display:flex; gap:8px; align-items:center; margin-bottom:6px; }
   .chk input { accent-color:var(--accent); }
   .note { color:var(--sub); font-size:12px; }
+  #llm select, #llm input { width:100%; background:#15161b; color:inherit; border:1px solid var(--line); border-radius:6px; padding:5px; font:inherit; margin-bottom:6px; }
   hr { border:0; border-top:1px solid var(--line); margin:12px 0; }
 </style>
 </head>
@@ -58,6 +59,9 @@
     <h2>キャラを呼ぶ</h2>
     <div id="chars"><div class="note">読み込み中…</div></div>
     <p class="note" id="charNote"></p>
+    <hr>
+    <h2>LLM（話す頭）</h2>
+    <div id="llm"><div class="note">読み込み中…</div></div>
   </section>
 
   <section>
@@ -199,6 +203,57 @@ async function poll() {
   } catch { $("#dot").classList.remove("on"); $("#connText").textContent = "Riko.exe が動いていません"; }
   setTimeout(poll, 700);
 }
+// ── LLM のつなぎ先（本体につないでいる時だけ。公開版の riko は riko の画面の「はじめの設定」で） ──
+const llmApi = (p, body) => fetch(p, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)}).then(r => r.json());
+let llm = null, llmFor = "";
+async function loadLlm() {
+  const box = $("#llm");
+  if (!st || st.backend !== "main") {
+    box.innerHTML = st && st.backend === "public"
+      ? '<div class="note">公開版の riko の LLM は、riko の画面の「はじめの設定」で変えます。</div>' : '<div class="note">本体につながったら出ます。</div>';
+    llmFor = st ? st.backend : ""; return;
+  }
+  llmFor = "main";
+  llm = await llmApi("/api/llm");
+  box.innerHTML = `<label class="note">つなぎ先</label><select id="llmPreset"></select>
+    <div id="llmKeyRow"><label class="note">API キー <span id="llmKeyTail"></span></label>
+      <input id="llmKey" type="password" autocomplete="off" placeholder="sk-…（貼り付けて「キーを保存」）">
+      <button class="btn" id="llmKeySave" type="button">キーを保存</button></div>
+    <label class="note">モデル</label><select id="llmModel"></select>
+    <div class="row"><button class="btn primary" id="llmApply" type="button">切り替える</button><span class="note" id="llmMsg"></span></div>
+    <div class="note">いま: <span id="llmNow"></span></div>`;
+  for (const p of llm.presets) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.label; $("#llmPreset").appendChild(o); }
+  $("#llmPreset").value = llm.current || llm.presets[0].id;
+  $("#llmNow").textContent = `${(llm.presets.find(p => p.id === llm.current) || {}).label || llm.base_url} / ${llm.model}`;
+  $("#llmPreset").onchange = showPreset;
+  $("#llmKeySave").onclick = async () => {
+    const k = $("#llmKey").value.trim(); if (!k) return;
+    const j = await llmApi("/api/llm/key", {preset: $("#llmPreset").value, key: k});
+    $("#llmKey").value = "";
+    $("#llmMsg").textContent = j.ok ? "キーを保存しました" : "保存できません: " + j.error;
+    if (j.ok) { llm = await llmApi("/api/llm"); showPreset(); }
+  };
+  $("#llmApply").onclick = async () => {
+    const j = await llmApi("/api/llm", {preset: $("#llmPreset").value, model: $("#llmModel").value});
+    $("#llmMsg").textContent = j.ok ? "切り替えました。次の返事から使います" : "切り替えられません: " + j.error;
+    if (j.ok) { llm = await llmApi("/api/llm"); $("#llmNow").textContent = `${(llm.presets.find(p => p.id === llm.current) || {}).label} / ${llm.model}`; }
+  };
+  showPreset();
+}
+async function showPreset() {
+  const pid = $("#llmPreset").value, p = llm.presets.find(x => x.id === pid);
+  $("#llmKeyRow").style.display = p.needs_key ? "" : "none";
+  $("#llmKeyTail").textContent = p.key_tail ? `（保存済み: …${p.key_tail}）` : "（まだありません）";
+  const sel = $("#llmModel"); sel.innerHTML = '<option>読み込み中…</option>';
+  if (p.needs_key && !p.key_tail) { sel.innerHTML = '<option value="">キーを保存すると出ます</option>'; return; }
+  const j = await llmApi("/api/llm/models?preset=" + encodeURIComponent(pid));
+  sel.innerHTML = "";
+  for (const m of (j.ok ? j.models : [])) { const o = document.createElement("option"); o.value = o.textContent = m; sel.appendChild(o); }
+  if (!j.ok) { const o = document.createElement("option"); o.value = ""; o.textContent = j.error; sel.appendChild(o); }
+  if (pid === llm.current) sel.value = llm.model;
+}
+setInterval(() => { if (st && st.backend !== llmFor) loadLlm().catch(() => {}); }, 1000);
+
 poll();
 </script>
 </body>
