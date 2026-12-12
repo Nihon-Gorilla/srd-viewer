@@ -119,6 +119,9 @@ namespace SRDViewer
             // この口が出すページ（/srd の設定画面）からは受ける
             var origin = req.Headers["Origin"];
             if (!string.IsNullOrEmpty(origin) && origin != "http://" + req.Headers["Host"]) { Reply(ctx, 403, "{\"error\":\"ブラウザのページからは使えない\"}"); return; }
+            // ほかのサイトのページが <img> などで GET を送ってきたもの（Origin は付かないが Sec-Fetch-Site が付く）も断る
+            var site = req.Headers["Sec-Fetch-Site"];
+            if (!string.IsNullOrEmpty(site) && site != "same-origin" && site != "none") { Reply(ctx, 403, "{\"error\":\"ブラウザのページからは使えない\"}"); return; }
             if (req.HttpMethod == "OPTIONS") { Reply(ctx, 204, ""); return; }
             if (Extra != null && Extra(ctx, path)) return;
             if (path == "/states")

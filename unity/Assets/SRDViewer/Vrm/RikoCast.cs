@@ -22,6 +22,9 @@ namespace SRDViewer
         public async void Want(string baseUrl, string model, string name, string who)
         {
             if (string.IsNullOrEmpty(model) || string.IsNullOrEmpty(name)) return;
+            // ファイル名は vrm-cache の中に置ける普通の名前だけ（../ や区切り文字は受けない）
+            if (!System.Text.RegularExpressions.Regex.IsMatch(name, @"^[^\\/:*?""<>|]{1,120}\.vrm$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) || name.StartsWith("."))
+            { Debug.LogWarning($"[RikoCast] VRM の名前が変なので受け取らない: {name}"); return; }
             _want = name;
             if (_busy == name) return;
             var lib = FindAnyObjectByType<ModelLibrary>();
