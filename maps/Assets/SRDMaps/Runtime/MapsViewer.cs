@@ -152,6 +152,35 @@ namespace SRDMaps
         /// <summary>これより寝かせると、平らな地面の手前の端だけで画面から 2cm 近く飛び出す（実測: 20° で 1.9cm、0° で 2.8cm）。</summary>
         public const float MinTilt = 25f;
 
+        // Cesium の原点（経緯度・高さ・縮尺）を変えると、読んだタイルの GameObject を全部置き直す。
+        // 地図が多い所でドラッグ・ホイールのたびにやると 1 フレームが何秒にもなって「応答なし」になるので、
+        // 動かしている間は CesiumGeoreference の Transform をずらす・拡大するだけにし、止まって 0.4 秒したら原点を合わせ直す。
+        double _oLat = double.NaN, _oLon, _oH, _oScale;
+        float _recenterAt = -1;
+
+        void PlaceGeoreference()
+        {
+            if (double.IsNaN(_oLat) || Math.Abs(_oH - _originH) > 0.01 || MapsBoot.Has("-maps-test-oldorigin")) { Recenter(); return; }
+            var s = Scale;
+            var coslat = Math.Cos(_cfg.lat * Math.PI / 180);
+            var k = (float)(s / _oScale);
+            var dE = (_cfg.lon - _oLon) * 111320 * coslat;
+            var dN = (_cfg.lat - _oLat) * 111320;
+            var moved = Math.Abs(dE) + Math.Abs(dN) > 1e-6 || Math.Abs(k - 1) > 1e-6;
+            _geo.transform.localScale = Vector3.one * k;
+            _geo.transform.localPosition = new Vector3((float)(-dE * s), 0, (float)(-dN * s));
+            if (moved) _recenterAt = Time.unscaledTime + 0.4f;
+        }
+
+        void Recenter()
+        {
+            _oLat = _cfg.lat; _oLon = _cfg.lon; _oH = _originH; _oScale = Scale;
+            _geo.transform.localScale = Vector3.one;
+            _geo.transform.localPosition = Vector3.zero;
+            _geo.scale = _oScale;
+            _geo.SetOriginLongitudeLatitudeHeight(_oLon, _oLat, _oH);
+        }
+
         void ApplyAll()
         {
             _cfg.tilt = Mathf.Clamp(_cfg.tilt, MinTilt, 65);
@@ -159,8 +188,7 @@ namespace SRDMaps
             _pivot.localRotation = Quaternion.Euler(-_cfg.tilt, 0, 0);
             _yaw.localRotation = Quaternion.Euler(0, -(float)_cfg.heading, 0);
             _exag.localScale = new Vector3(1, _cfg.exaggeration, 1);
-            _geo.scale = Scale;
-            _geo.SetOriginLongitudeLatitudeHeight(_cfg.lon, _cfg.lat, _originH);
+            PlaceGeoreference();
             foreach (var t in new[] { _tiles }.Concat(_bldg.Values))
                 if (t != null && Math.Abs(t.maximumScreenSpaceError - _cfg.sse) > 0.01f) t.maximumScreenSpaceError = _cfg.sse;
             PlaceGround();
@@ -174,6 +202,7 @@ namespace SRDMaps
             if (t.heading.HasValue) _cfg.heading = t.heading.Value;
             _place = label ?? t.label ?? "";
             ApplyAll();
+            Recenter();   // 遠くへ移る時はすぐ原点を合わせる
             MarkDirty();
             Say($"→ {(_place.Length > 0 ? _place + " " : "")}{t}", 6f);
             Debug.Log($"[Maps] 移動: {_place} {t}");
@@ -186,11 +215,14 @@ namespace SRDMaps
             if (_tiles == null && !UsePlateau) return;
             var serial = ++_sampleSerial;
             _fitBusy = true;
+            _settledAfterLoad = false;
             try { await FitCore(serial); }
             finally { if (serial == _sampleSerial) _fitBusy = false; }
         }
 
-        bool _fitBusy;   // 場所を移って高さを測っている間（地図がまだ正しい高さにいない）
+        bool _fitBusy;
+        bool _settledAfterLoad;
+        float _nextLoadCheck;   // 場所を移って高さを測っている間（地図がまだ正しい高さにいない）
 
         async System.Threading.Tasks.Task FitCore(int serial)
         {
@@ -253,6 +285,28 @@ namespace SRDMaps
             Debug.Log($"[Maps] 高さ: 地面 {ground:F1}m 最高 {ground + _samples.Max(p => p.y):F1}m（{_samples.Count}/{pts.Count} 点）倍率 {_cfg.exaggeration:F2} 奥へ押す {_push * 100:F1}cm 奥行き {_depthRange.x * 100:F1}〜{_depthRange.y * 100:F1}cm");
         }
 
+        /// <summary>読み込んである PLATEAU の建物タイルの上の面の点（pivot の座標、高さは倍率 1 に戻したもの）。</summary>
+        List<Vector3> BuildingTops()
+        {
+            var list = new List<Vector3>();
+            if (!UsePlateau) return list;
+            var ex = Mathf.Max(0.01f, _exag.localScale.y);
+            foreach (var t in _bldg.Values)
+            {
+                if (t == null) continue;
+                foreach (var r in t.GetComponentsInChildren<MeshRenderer>(false))
+                {
+                    if (!r.enabled) continue;
+                    var b = r.bounds;
+                    var p = _pivot.InverseTransformPoint(new Vector3(b.center.x, b.max.y, b.center.z));
+                    if (p.x < boxMin.x || p.x > boxMax.x || p.z < boxMin.z || p.z > boxMax.z) continue;
+                    p.y /= ex;
+                    list.Add(p);
+                }
+            }
+            return list;
+        }
+
         readonly List<Vector3> _samples = new List<Vector3>();   // 最後に測った点: x 東, y 地面からの高さ, z 北 [m]
         double _sampleLat, _sampleLon;
 
@@ -276,21 +330,24 @@ namespace SRDMaps
                 // 東・北 → 箱の x・z（Fit の逆）
                 local[i] = new Vector2((float)(e * Math.Cos(h) - n * Math.Sin(h)) * s, (float)(e * Math.Sin(h) + n * Math.Cos(h)) * s);
             }
+            // PLATEAU の建物: 読み込んであるタイルの形の上の面（箱の座標、倍率 1 の高さ）
+            var tops = BuildingTops();
             Vector2 Range(float ex)
             {
                 float nr = float.MaxValue, fr = float.MinValue;
-                for (var i = 0; i < local.Length; i++)
+                void Add(Vector3 pl)
                 {
-                    var pl = new Vector3(local[i].x, _samples[i].y * s * ex, local[i].y);
-                    if (!SeenThroughScreen(pl)) continue;   // 画面の窓から見えない所は数えない
+                    if (!SeenThroughScreen(pl)) return;   // 画面の窓から見えない所は数えない
                     var d = DepthFromScreen(pl);
                     nr = Mathf.Min(nr, d); fr = Mathf.Max(fr, d);
                 }
+                for (var i = 0; i < local.Length; i++) Add(new Vector3(local[i].x, _samples[i].y * s * ex, local[i].y));
+                foreach (var t in tops) Add(new Vector3(t.x, t.y * ex, t.z));
                 return new Vector2(nr, fr);
             }
             if (_cfg.autoHeight && !fromFit)
             {
-                var range = _samples.Max(p => p.y) * s;
+                var range = Mathf.Max(_samples.Max(p => p.y) * s, tops.Count > 0 ? tops.Max(t => t.y) : 0);
                 var maxRelief = _cfg.popLimit * 3;
                 _cfg.exaggeration = Mathf.Max(0.05f, range > maxRelief ? maxRelief / range : 1f);
             }
@@ -342,16 +399,26 @@ namespace SRDMaps
 
         void Update()
         {
-            // 原点の高さはなめらかに合わせる（急に変えると地面が跳ぶ）
-            if (Math.Abs(_targetH - _originH) > 0.01)
+            // 原点の高さは測れたら一度で合わせる（毎フレーム原点を動かすと、Cesium が読んだタイル全部を置き直して重い）
+            if (Math.Abs(_targetH - _originH) > 0.01) { _originH = _targetH; _recenterAt = 0; PlaceGeoreference(); }
+            if (_recenterAt >= 0 && Time.unscaledTime >= _recenterAt) { _recenterAt = -1; Recenter(); }
+            // 建物が読み終わったら、その高さも入れて奥行きを決め直す（場所ごとに 1 回）
+            if (!_settledAfterLoad && !_fitBusy && _samples.Count > 0 && Time.unscaledTime >= _nextLoadCheck)
             {
-                _originH += (_targetH - _originH) * Math.Min(1, Time.deltaTime * 6);
-                _geo.SetOriginLongitudeLatitudeHeight(_cfg.lon, _cfg.lat, _originH);
+                _nextLoadCheck = Time.unscaledTime + 1f;
+                if (LoadProgress >= 99.5f) { _settledAfterLoad = true; Settle(); }
             }
             PlaceGround();
             UpdateCameras();
             UpdateClip();
             HandleInput();
+            if (Time.unscaledTime < _testDragUntil)
+            {
+                _cfg.heading = (_cfg.heading + 40 * Time.unscaledDeltaTime) % 360;
+                Pan(PanelW * 0.3f * Time.unscaledDeltaTime, 0);
+                _settleAt = Time.unscaledTime + 0.3f;
+            }
+            _maxFrame = Mathf.Max(_maxFrame * Mathf.Pow(0.5f, Time.unscaledDeltaTime / 5f), Time.unscaledDeltaTime);
             PumpServer();
             UpdateUi();
             if (_dirtySave && Time.unscaledTime >= _saveAt) { _dirtySave = false; _cfg.Save(); }
@@ -488,6 +555,7 @@ namespace SRDMaps
         }
 
         float _fitAt = -1;
+        float _testDragUntil, _maxFrame;
         float _settleAt = -1;   // 回す・傾けた後、止まってから奥行きを決め直す（測り直さない）
 
         void LateUpdate()
@@ -505,7 +573,7 @@ namespace SRDMaps
                 $"\"tilt\":{_cfg.tilt.ToString("F1", inv)},\"depth\":{_cfg.depth.ToString("F4", inv)}," +
                 $"\"exaggeration\":{_cfg.exaggeration.ToString("F3", inv)},\"nearCm\":{(float.IsNaN(_depthRange.x) ? "null" : (_depthRange.x * 100).ToString("F2", inv))},\"farCm\":{(float.IsNaN(_depthRange.y) ? "null" : (_depthRange.y * 100).ToString("F2", inv))},\"groundHeight\":{_targetH.ToString("F1", inv)}," +
                 $"\"place\":\"{Esc(_place)}\",\"hasKey\":{(string.IsNullOrEmpty(_cfg.Key) ? "false" : "true")}," +
-                $"\"source\":\"{(UsePlateau ? "plateau" : "google")}\",\"loadProgress\":{LoadProgress.ToString("F1", inv)}," +
+                $"\"maxFrameMs\":{(_maxFrame * 1000).ToString("F0", inv)},\"source\":\"{(UsePlateau ? "plateau" : "google")}\",\"loadProgress\":{LoadProgress.ToString("F1", inv)}," +
                 $"\"error\":\"{Esc(_loadError ?? "")}\",\"message\":\"{Esc(Time.unscaledTime < _messageUntil ? _message : "")}\"" +
                 "}";
         }

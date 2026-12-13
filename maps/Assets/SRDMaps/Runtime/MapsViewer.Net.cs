@@ -215,11 +215,14 @@ namespace SRDMaps
             if (p.ContainsKey("auto")) { _cfg.autoHeight = true; Fit(); }
             _cfg.contrast = Mathf.Clamp(F("contrast", _cfg.contrast), 0.4f, 1f);
             _cfg.heading = F("heading", (float)_cfg.heading);
+            var w0 = _cfg.width;
             _cfg.width = Math.Max(30, Math.Min(60000, F("width", (float)_cfg.width)));
+            if (Math.Abs(_cfg.width - w0) > 0.5) _fitAt = Time.unscaledTime + 0.6f;   // ホイールで寄った時と同じく、止まったら測り直す
             _cfg.sse = Mathf.Clamp(F("sse", _cfg.sse), 2, 64);
             if (p.TryGetValue("clip", out var cl)) _cfg.clip = cl != "0";
             if (p.TryGetValue("source", out var src) && src != _cfg.source) { _cfg.source = src; CreateSource(); Fit(); }
-            if (p.TryGetValue("help", out var hp)) { _showHelp = hp != "0"; _helpUntil = _showHelp ? Time.unscaledTime + 1e6f : 0; }
+            if (p.TryGetValue("drag", out var dg) && float.TryParse(dg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dsec)) _testDragUntil = Time.unscaledTime + dsec;   // 確認用: マウスで動かし続けるのと同じ
+                        if (p.TryGetValue("help", out var hp)) { _showHelp = hp != "0"; _helpUntil = _showHelp ? Time.unscaledTime + 1e6f : 0; }
             ApplyAll();
             MarkDirty();
             _settleAt = Time.unscaledTime + 0.3f;

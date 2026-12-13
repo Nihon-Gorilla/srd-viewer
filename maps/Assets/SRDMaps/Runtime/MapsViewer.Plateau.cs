@@ -86,17 +86,20 @@ namespace SRDMaps
             var sorted = heights.OrderBy(h => h).ToList();
             var ground = sorted[(int)(sorted.Count * 0.2)];
             var ok = Enumerable.Repeat(true, pts.Length).ToArray();
-            foreach (var t in _bldg.Values.ToList())
-            {
-                if (t == null) continue;
-                try
+            // 建物の高さは Cesium の SampleHeightMostDetailed では測らない（測る点の下のいちばん細かいタイルを、
+            // テクスチャ付きで何百枚も読んで画面が止まる）。読み込んである建物の形から Settle で取る
+            if (MapsBoot.Has("-maps-test-oldsample"))   // 確認用: 前の測り方
+                foreach (var t in _bldg.Values.ToList())
                 {
-                    var r = await t.SampleHeightMostDetailed(pts);
-                    for (var i = 0; i < pts.Length; i++)
-                        if (r.sampleSuccess[i]) heights[i] = Math.Max(heights[i], r.longitudeLatitudeHeightPositions[i].z);
+                    if (t == null) continue;
+                    try
+                    {
+                        var r = await t.SampleHeightMostDetailed(pts);
+                        for (var i = 0; i < pts.Length; i++)
+                            if (r.sampleSuccess[i]) heights[i] = Math.Max(heights[i], r.longitudeLatitudeHeightPositions[i].z);
+                    }
+                    catch { }
                 }
-                catch (Exception e) { Debug.LogWarning("[Maps] 建物の高さを測れません: " + e.Message); }
-            }
             return (ground, heights, ok);
         }
 
