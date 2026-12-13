@@ -443,13 +443,13 @@ namespace SRDViewer
             if (n != null) Finalize_(n, "cancelled");
         }
 
-        static readonly string[] NoWords = { "いいえ", "いや", "だめ", "ダメ", "駄目", "やめ", "止め", "拒否", "ストップ", "まって", "待って", "しないで", "ノー", "no", "キャンセル", "却下", "やらない", "いらない", "不要" };
-        static readonly string[] YesWords = { "はい", "いいよ", "いいです", "いいね", "ok", "おっけ", "オッケ", "おけ", "うん", "ええ", "許可", "どうぞ", "やって", "お願い", "おねがい", "進めて", "すすめて", "イエス", "yes", "了解", "りょうかい", "承認", "大丈夫", "だいじょうぶ", "いい" };
+        static readonly string[] NoWords = { "いいえ", "いや", "だめ", "駄目", "やめ", "止め", "拒否", "すとっぷ", "まって", "待って", "しないで", "no", "きゃんせる", "却下", "やらない", "いらない", "不要", "あかん" };
+        static readonly string[] YesWords = { "はい", "いいよ", "いいです", "いいね", "ok", "おっけ", "おけ", "うん", "ええ", "許可", "どうぞ", "やって", "お願い", "おねがい", "進めて", "すすめて", "いえす", "yes", "了解", "りょうかい", "承認", "大丈夫", "だいじょうぶ", "いい" };
 
         /// <summary>聞こえた言葉 → 選択肢の番号（わからなければ -1）。確認は 0 = はい、1 = いいえ。</summary>
         static int Classify(string text, string[] options, string kind)
         {
-            var t = Regex.Replace(text.ToLowerInvariant(), "[\\s、。！!？?・…,.ー〜~]", "");
+            var t = Regex.Replace(Hira(text.ToLowerInvariant()), "[\\s、。！!？?・…,.ー〜~]", "");
             if (t.Length == 0) return -1;
             // 選択肢の言葉そのもの（長い方から）
             var order = new List<int>();
@@ -458,7 +458,7 @@ namespace SRDViewer
             var hits = new List<int>();
             foreach (var i in order)
             {
-                var o = Regex.Replace(options[i].ToLowerInvariant(), "[\\s、。！!？?・…,.ー〜~]", "");
+                var o = Regex.Replace(Hira(options[i].ToLowerInvariant()), "[\\s、。！!？?・…,.ー〜~]", "");
                 if (o.Length > 0 && t.Contains(o) && !hits.Contains(i)) hits.Add(i);
             }
             if (kind != "confirm") return hits.Count == 1 ? hits[0] : -1;
@@ -470,6 +470,14 @@ namespace SRDViewer
             if (yes) return 0;
             if (no) return 1;
             return hits.Count == 1 ? hits[0] : -1;
+        }
+
+        /// <summary>カタカナ → ひらがな（聞き取りは「ハイ」「ダメ」のようにカタカナで返ることがある）。</summary>
+        static string Hira(string s)
+        {
+            var c = s.ToCharArray();
+            for (var i = 0; i < c.Length; i++) if (c[i] >= 'ァ' && c[i] <= 'ヶ') c[i] = (char)(c[i] - 0x60);
+            return new string(c);
         }
 
         // ───────── 字幕・設定画面 ─────────

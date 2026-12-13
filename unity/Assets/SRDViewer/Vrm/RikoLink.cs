@@ -631,7 +631,9 @@ namespace SRDViewer
             if (_barged) _dropUntil = Now() + 0.5f;           // 止める前に送られていた声の残りを捨てる
             var echo = busy && !_barged;                       // 途中からキャラが話し始めた → 拾った声かもしれない
             _barged = false;
-            if (_voiced < _minMs || echo) { _capUntil = 0; _utter.Clear(); return; }
+            // 通知役への返事は「はい」「うん」のように短い（0.2〜0.4 秒）。いつもの 350ms だと送る前に捨ててしまう（12/13 の測定）
+            var minMs = AgentWantsAnswer ? Mathf.Min(_minMs, 150f) : _minMs;
+            if (_voiced < minMs || echo) { _capUntil = 0; _utter.Clear(); return; }
             var pcm = new byte[_utter.Count * Frame * 2];
             var o = 0;
             var gain = Gain;   // 持ち上げは聞き取りに送る音だけ（声の切れ目の判定は元の音で）
