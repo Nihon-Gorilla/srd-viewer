@@ -39,7 +39,7 @@ namespace SRDMaps
         // 箱（pivot の座標。地面が y=0、奥が +z）
         // 前後は、地面 45°・画面の 2cm 奥・高さ 2cm のとき、手前の端の屋上が約 1.9cm 手前・奥の端の地面が約 4.5cm 奥になる範囲
         // 横は画面より広く取る（画面より奥の地面は窓の縁で隠れる。画面の幅ちょうどだと、斜めから見た時に奥の端の外の空が見える）
-        public Vector3 boxMin = new Vector3(-0.05f, -0.03f, -0.06f);
+        public Vector3 boxMin = new Vector3(-0.05f, -0.10f, -0.12f);   // 底と手前は深め（山頂から見下ろす斜面も消さない）。画面から popLimit より手前は別に消す
         public Vector3 boxMax = new Vector3(0.05f, 0.12f, 0.075f);
 
         MapsConfig _cfg;
@@ -155,7 +155,7 @@ namespace SRDMaps
         void ApplyAll()
         {
             _cfg.tilt = Mathf.Clamp(_cfg.tilt, MinTilt, 65);
-            _pivot.localPosition = ScreenCenter + ScreenInward * _cfg.depth;
+            _pivot.localPosition = ScreenCenter + ScreenInward * (_cfg.depth + _push);
             _pivot.localRotation = Quaternion.Euler(-_cfg.tilt, 0, 0);
             _yaw.localRotation = Quaternion.Euler(0, -(float)_cfg.heading, 0);
             _exag.localScale = new Vector3(1, _cfg.exaggeration, 1);
@@ -192,9 +192,9 @@ namespace SRDMaps
             var coslat = Math.Cos(_cfg.lat * Math.PI / 180);
             // 9x9 の格子と中心（塔のように細い物は中心にあることが多い）
             var grid = new List<Vector2> { Vector2.zero };
-            for (var iz = 0; iz < 9; iz++)
+            for (var iz = 0; iz < 12; iz++)
             for (var ix = 0; ix < 9; ix++)
-                grid.Add(new Vector2(Mathf.Lerp(-PanelW / 2, PanelW / 2, (ix + 0.5f) / 9), Mathf.Lerp(boxMin.z, boxMax.z, (iz + 0.5f) / 9)));
+                grid.Add(new Vector2(Mathf.Lerp(-PanelW / 2, PanelW / 2, (ix + 0.5f) / 9), Mathf.Lerp(boxMin.z, boxMax.z, (iz + 0.5f) / 12)));
             foreach (var g in grid)
             {
                 var x = g.x; var z = g.y;
@@ -228,8 +228,10 @@ namespace SRDMaps
             _targetH = ground;
             if (_cfg.autoHeight)
             {
-                var range = (top - ground) * Scale;   // 実寸での高低差 [m in box]
-                _cfg.exaggeration = range > _cfg.popLimit ? (float)(_cfg.popLimit / range) : 1f;
+                // 実寸での高低差 [m in box]。手前への出方は下で実際に測って押す・縮めるので、ここは起伏が 3 倍（6cm）を越える時だけ縮める
+                var range = (top - ground) * Scale;
+                var maxRelief = _cfg.popLimit * 3;
+                _cfg.exaggeration = range > maxRelief ? (float)(maxRelief / range) : 1f;
                 _cfg.exaggeration = Mathf.Max(0.05f, _cfg.exaggeration);
             }
             ApplyAll();
@@ -241,10 +243,21 @@ namespace SRDMaps
                 {
                     if (!ok[i]) continue;
                     var y = (float)((heights[i] - ground) * Scale * ex);
-                    var d = DepthFromScreen(new Vector3(local[i].x, y, local[i].y));
+                    var pl = new Vector3(local[i].x, y, local[i].y);
+                    if (!SeenThroughScreen(pl)) continue;   // 画面の窓から見えない所は数えない
+                    var d = DepthFromScreen(pl);
                     n = Mathf.Min(n, d); f = Mathf.Max(f, d);
                 }
                 return new Vector2(n, f);
+            }
+            // 地面そのものが手前へ出すぎる（手前へ下る山の斜面など）時は、地図を奥へ押す（最大 3cm）
+            _push = 0;
+            ApplyAll();
+            var near0 = Range(_cfg.exaggeration).x;   // 起伏を縮めるより先に、まず奥へ押す（火口の深さなどを残す）
+            if (near0 < -_cfg.popLimit && near0 < float.MaxValue)
+            {
+                _push = Mathf.Min(0.03f, -_cfg.popLimit - near0);
+                ApplyAll();
             }
             // 傾きによっては高い所が手前へ出すぎるので、手前が popLimit を越えない所まで高さを縮める
             if (_cfg.autoHeight && Range(_cfg.exaggeration).x < -_cfg.popLimit)
@@ -255,11 +268,28 @@ namespace SRDMaps
                 ApplyAll();
             }
             _depthRange = Range(_cfg.exaggeration);
+            if (_depthRange.x == float.MaxValue) _depthRange = new Vector2(float.NaN, float.NaN);
             var near = _depthRange.x; var far = _depthRange.y;
-            Debug.Log($"[Maps] 高さ: 地面 {ground:F1}m 最高 {top:F1}m（{hs.Count}/{pts.Count} 点）倍率 {_cfg.exaggeration:F2} 奥行き {near * 100:F1}〜{far * 100:F1}cm");
+            Debug.Log($"[Maps] 高さ: 地面 {ground:F1}m 最高 {top:F1}m（{hs.Count}/{pts.Count} 点）倍率 {_cfg.exaggeration:F2} 奥へ押す {_push * 100:F1}cm 奥行き {near * 100:F1}〜{far * 100:F1}cm");
         }
 
         Vector2 _depthRange = new Vector2(float.NaN, float.NaN);
+        float _push;   // 手前へ出すぎる地面を奥へ押した分 [m]（Fit ごとに決め直す。設定には残さない）
+
+        /// <summary>ふつうの見る位置から、画面の窓を通して見える点か（箱の pivot の座標）。</summary>
+        bool SeenThroughScreen(Vector3 pivotLocal)
+        {
+            var p = transform.InverseTransformPoint(_pivot.TransformPoint(pivotLocal));
+            var eye = new Vector3(0, 0.45f, -0.55f);
+            var n = ScreenInward;
+            var dir = p - eye;
+            var den = Vector3.Dot(dir, n);
+            if (Mathf.Abs(den) < 1e-6f) return false;
+            var q = eye + dir * (Vector3.Dot(ScreenCenter - eye, n) / den);
+            var up = new Vector3(0, PanelH, PanelD);
+            var along = Vector3.Dot(q, up.normalized);
+            return Mathf.Abs(q.x) <= PanelW / 2 && along >= 0 && along <= up.magnitude;
+        }
 
         /// <summary>箱（pivot）の点が画面からどれだけ奥か [m]（手前がマイナス）。</summary>
         public float DepthFromScreen(Vector3 pivotLocal)
@@ -285,6 +315,27 @@ namespace SRDMaps
             if (_dirtySave && Time.unscaledTime >= _saveAt) { _dirtySave = false; _cfg.Save(); }
         }
 
+        bool _frontClipOff;
+
+        /// <summary>
+        /// SRD Plugin は目のカメラの近くの面を「本体の前の面（画面の下の辺を通る縦の面）」に斜めに合わせ、それより手前を消す
+        /// （SRDManagerBase.IsSpatialClippingActive）。山頂から見下ろすと手前の斜面が画面の下の辺より手前・下へ下がるので、
+        /// 画面の下が空になる。これを切り、手前に出すぎる所は ClippedTile の「画面から popLimit」の面で消す。
+        /// Plugin の型を参照しないよう、名前で探して書き換える。
+        /// </summary>
+        void DisableBoxFrontClip()
+        {
+            if (_frontClipOff) return;
+            foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+            {
+                var f = mb.GetType().GetField("IsSpatialClippingActive");
+                if (f == null || f.FieldType != typeof(bool)) continue;
+                f.SetValue(mb, false);
+                _frontClipOff = true;
+                Debug.Log("[Maps] SRD の本体の前の面で切るのを止めた（" + mb.GetType().Name + "）");
+            }
+        }
+
         float _nextCamScan;
         readonly List<Camera> _cams = new List<Camera>();
 
@@ -298,6 +349,7 @@ namespace SRDMaps
         {
             if (Time.unscaledTime < _nextCamScan && (_cullCam == null || _watcher != null)) { PlaceCullCamera(); return; }
             _nextCamScan = Time.unscaledTime + 1f;
+            DisableBoxFrontClip();
             var all = FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             _watcher = all.FirstOrDefault(c => c.name == "WatcherCamera");
             List<Camera> use;
@@ -361,6 +413,10 @@ namespace SRDMaps
             Shader.SetGlobalVector(BoxMinId, boxMin);
             Shader.SetGlobalVector(BoxMaxId, boxMax);
             Shader.SetGlobalFloat(ClipOn, _cfg.clip ? 1 : 0);
+            var n = transform.TransformDirection(ScreenInward).normalized;
+            var c0 = transform.TransformPoint(ScreenCenter);
+            Shader.SetGlobalVector("_SrdMapsScreenPlane", new Vector4(n.x, n.y, n.z, -Vector3.Dot(n, c0)));
+            Shader.SetGlobalFloat("_SrdMapsScreenLimit", _cfg.popLimit + 0.002f);
             var c = Mathf.Clamp01(_cfg.contrast);
             Shader.SetGlobalVector(Tint, new Vector4(c, c, c, 0.55f * (1 - c)));
         }

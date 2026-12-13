@@ -40,6 +40,8 @@ Shader "SRDMaps/ClippedTile"
             float4 _SrdMapsBoxMin;
             float4 _SrdMapsBoxMax;
             float _SrdMapsClipOn;
+            float4 _SrdMapsScreenPlane;   // xyz: 画面の奥向きの法線（world）、w: -dot(法線, 画面の中心)。手前の限界は _SrdMapsScreenLimit
+            float _SrdMapsScreenLimit;
             float4 _SrdMapsTint;   // xyz: 色の掛け算、w: 明るさの足し算（コントラストを下げて二重を目立ちにくくする）
 
             struct Attributes
@@ -82,6 +84,8 @@ Shader "SRDMaps/ClippedTile"
                 {
                     float3 p = mul(_SrdMapsWorldToBox, float4(i.positionWS, 1)).xyz;
                     if (any(p < _SrdMapsBoxMin.xyz) || any(p > _SrdMapsBoxMax.xyz)) discard;
+                    // 画面より手前へ出すぎる所も消す（箱の手前の面ではなく、画面からの距離で切る）
+                    if (dot(_SrdMapsScreenPlane.xyz, i.positionWS) + _SrdMapsScreenPlane.w < -_SrdMapsScreenLimit) discard;
                 }
                 half4 col = SAMPLE_TEXTURE2D(_baseColorTexture, sampler_baseColorTexture, i.uv) * _baseColorFactor;
                 if (_Shade > 0)
@@ -110,6 +114,8 @@ Shader "SRDMaps/ClippedTile"
             float4 _SrdMapsBoxMin;
             float4 _SrdMapsBoxMax;
             float _SrdMapsClipOn;
+            float4 _SrdMapsScreenPlane;   // xyz: 画面の奥向きの法線（world）、w: -dot(法線, 画面の中心)。手前の限界は _SrdMapsScreenLimit
+            float _SrdMapsScreenLimit;
             struct A { float4 positionOS : POSITION; };
             struct V { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; };
             V vert(A v) { V o; o.positionWS = TransformObjectToWorld(v.positionOS.xyz); o.positionCS = TransformWorldToHClip(o.positionWS); return o; }
@@ -119,6 +125,8 @@ Shader "SRDMaps/ClippedTile"
                 {
                     float3 p = mul(_SrdMapsWorldToBox, float4(i.positionWS, 1)).xyz;
                     if (any(p < _SrdMapsBoxMin.xyz) || any(p > _SrdMapsBoxMax.xyz)) discard;
+                    // 画面より手前へ出すぎる所も消す（箱の手前の面ではなく、画面からの距離で切る）
+                    if (dot(_SrdMapsScreenPlane.xyz, i.positionWS) + _SrdMapsScreenPlane.w < -_SrdMapsScreenLimit) discard;
                 }
                 return 0;
             }

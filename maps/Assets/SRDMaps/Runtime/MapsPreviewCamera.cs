@@ -20,6 +20,12 @@ namespace SRDMaps
             _cam = GetComponent<Camera>();
             var x = MapsBoot.Arg("-maps-eye");
             if (x != null && float.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out var ex)) eyeOffsetX = ex;
+            var hd = MapsBoot.Arg("-maps-head");   // 目の位置 "x,y,z"（SRD の座標、m）。実機の SrdTuner の "head at dump" と合わせる時に
+            if (hd != null)
+            {
+                var v = hd.Split(',');
+                if (v.Length == 3) eye = new Vector3(float.Parse(v[0], CultureInfo.InvariantCulture), float.Parse(v[1], CultureInfo.InvariantCulture), float.Parse(v[2], CultureInfo.InvariantCulture));
+            }
             Place();
             var shot = MapsBoot.Arg("-maps-shot");
             if (shot != null) StartCoroutine(Shot(shot));
