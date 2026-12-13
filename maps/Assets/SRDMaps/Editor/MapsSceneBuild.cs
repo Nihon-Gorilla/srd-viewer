@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.IO;
 using SRDMaps;
@@ -109,7 +110,7 @@ namespace SRDMaps.EditorTools
                 scenes = scenes,
                 locationPathName = outPath,
                 target = BuildTarget.StandaloneWindows64,
-                options = BuildOptions.None,
+                options = Arg("-maps-out") != null && Environment.GetCommandLineArgs().Contains("-maps-dev") ? BuildOptions.Development : BuildOptions.None,
             });
             Debug.Log($"[Maps] build {report.summary.result} -> {outPath}");
             return report.summary.result == BuildResult.Succeeded ? 0 : 4;

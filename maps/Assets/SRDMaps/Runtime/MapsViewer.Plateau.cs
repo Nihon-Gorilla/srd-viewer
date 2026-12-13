@@ -163,6 +163,8 @@ namespace SRDMaps
                 t.opaqueMaterial = tileMaterial;
                 t.maximumScreenSpaceError = _cfg.sse;
                 t.createPhysicsMeshes = false;
+                t.maximumSimultaneousTileLoads = TileLoads;
+                t.preloadSiblings = PreloadSiblings;
                 t.OnTileGameObjectCreated += ShadeUntextured;
                 g.SetActive(true);
                 _bldg[e.id] = t;

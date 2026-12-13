@@ -65,6 +65,25 @@ namespace SRDMaps
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void DisableProcessWindowsGhosting();
 #endif
 
+        // 同時に読むタイル数（Cesium の既定は 20）。読み終わったタイルのテクスチャを GPU へ送るのは描画の流れの中なので、
+        // 多いと 1 フレームに何十枚も重なってカクつく（東京駅 800m で平均 90ms）。
+        // 数を途中で変えると Cesium がタイルを全部作り直すので、数は固定にして、重いフレームの次は Cesium の更新を休ませる
+        static uint TileLoads => uint.TryParse(MapsBoot.Arg("-maps-loads"), out var n) ? n : 2u;
+        static float FrameBudgetMs => float.TryParse(MapsBoot.Arg("-maps-budget"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 40f;
+        bool _suspended;
+
+        void PaceTileLoading()
+        {
+            var budget = FrameBudgetMs;
+            var slow = budget > 0 && Time.unscaledDeltaTime * 1000 > budget && !_suspended;
+            if (slow == _suspended) return;
+            _suspended = slow;
+            foreach (var t in new[] { _tiles }.Concat(_bldg.Values))
+                if (t != null) t.suspendUpdate = slow;
+        }
+
+        static bool PreloadSiblings => !MapsBoot.Has("-maps-nosiblings");
+
         void Awake()
         {
             // 描画は続いているのに、マウスの入力がたまると Windows が「応答なし」と見なして窓を白い偽物に差し替える。
@@ -73,6 +92,7 @@ namespace SRDMaps
             DisableProcessWindowsGhosting();
 #endif
             Application.targetFrameRate = 60;
+            FrameProbe.Attach(gameObject);
             _cfg = MapsConfig.Load();
             BuildHierarchy();
             SetupUi();
@@ -136,6 +156,8 @@ namespace SRDMaps
             _tiles.opaqueMaterial = tileMaterial;
             _tiles.maximumScreenSpaceError = _cfg.sse;
             _tiles.createPhysicsMeshes = false;
+            _tiles.maximumSimultaneousTileLoads = TileLoads;
+            _tiles.preloadSiblings = PreloadSiblings;
             _tiles.maximumCachedBytes = 512L * 1024 * 1024;
             t.SetActive(true);
             Cesium3DTileset.OnCesium3DTilesetLoadFailure -= OnLoadFailure;
@@ -429,6 +451,7 @@ namespace SRDMaps
             }
             _maxFrame = Mathf.Max(_maxFrame * Mathf.Pow(0.5f, Time.unscaledDeltaTime / 5f), Time.unscaledDeltaTime);
             PumpServer();
+            PaceTileLoading();
             UpdateUi();
             if (_dirtySave && Time.unscaledTime >= _saveAt) { _dirtySave = false; _cfg.Save(); }
         }
