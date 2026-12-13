@@ -92,6 +92,7 @@ Riko.exe を起動している間、ブラウザで http://localhost:8096/srd �
 |---|---|
 | `tools/decimate_mesh.py` | 大きな `mesh.ply`（Z-up）→ 切り出し・間引き・Z-up→Y-up・原点合わせ → 頂点色つき `.glb` と元座標に戻す `.json` |
 | `tools/avatar/`・`unity/Assets/SRDViewer/Avatar/` | 表示したモデルを Claude Code の作業に合わせて動かすアバター（フック・MCP・HTTP の口）。手順は `docs/avatar.md` |
+| `tools/avatar/elf.py`・`Vrm/RikoLink.Agents.cs`・`Vrm/AgentMini.cs` | ほかの AI（Claude・muse など）の通知・確認を、AI ごとのミニキャラが Riko.exe で話し、声で返事を受けて返す窓口。手順は `docs/agents.md` |
 | `tools/orbit/` | 周回動画（H3 の 360 Orbit LoRA）→ 背景抜き・COLMAP → Gaussian Splatting の `.ply` を**作るまで**。このリポジトリの Unity では GS を表示しない（表示は VRM と glb）。手順は `docs/orbit.md` |
 | `tools/shots/`・`Avatar/ShotDirector.cs` | 台本（JSON）どおりにアバターを動かして連番に書き出し、字幕・声付きの縦動画にする（X 用の素材）。手順は `docs/shots.md` |
 | `unity/Assets/SRDViewer/Scripts/ModelLibrary.cs` | `StreamingAssets/Models`（または起動引数 `-models <dir>`）の glb/gltf を glTFast で読む。N / P で切り替え |

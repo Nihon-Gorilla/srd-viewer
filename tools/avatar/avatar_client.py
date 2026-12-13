@@ -110,6 +110,21 @@ def _curl_exe(url, data=None, timeout=0.3):
     return r.stdout
 
 
+def request(path, body=None, timeout=0.5):
+    """GET（body が None）か POST（JSON）で path を叩き、返った JSON を返す。届かなければ None。"""
+    data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+    for url in candidates():
+        try:
+            if url.startswith(CURL_EXE):
+                return json.loads(_curl_exe(url[len(CURL_EXE):] + path, data, timeout).decode("utf-8"))
+            req = urllib.request.Request(url + path, data=data, headers={"Content-Type": "application/json"} if data else {})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except Exception:
+            continue
+    return None
+
+
 def status(timeout=0.5):
     for url in candidates():
         try:

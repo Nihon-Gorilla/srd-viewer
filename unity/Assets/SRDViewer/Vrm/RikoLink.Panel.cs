@@ -175,6 +175,7 @@ namespace SRDViewer
                 }
             }
             sb.Append("],\"active\":\"").Append(Esc(active ?? "")).Append("\"");
+            sb.Append(",\"agent\":").Append(_agentSnap);   // ほかの AI からの確認・質問（返事待ち）
             if (stage != null)
                 sb.Append(",\"values\":").Append(JsonUtility.ToJson(stage.v)).Append(",\"kinds\":[\"").Append(string.Join("\",\"", RikoBackdrop.Names)).Append("\"]");
             sb.Append('}');
@@ -212,6 +213,7 @@ namespace SRDViewer
                 case "trace": DumpLongTrace(); break;   // 調べもの: 直近 30 秒のマイクとキャラの声の大きさをファイルへ
                 case "char": _ = PanelChar_(Str(m, "id")); break;
                 case "say": _ = PanelSay(Str(m, "text").Trim()); break;
+                case "agent_answer": OnAgentAnswerMsg(m); break;   // {"op":"agent_answer","id","index"}
                 default: OnSrd(m); break;   // mic / stage / save / reset
             }
         }

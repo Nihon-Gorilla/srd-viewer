@@ -131,3 +131,7 @@ VRM はリポジトリにもビルドにも入れない。Riko.exe は次の順�
 ## PC の設定ウィンドウ（12/12）
 
 本体の `http://127.0.0.1:8795/srd`（local-companion の `src/srd_panel.py` と `stage/srd.html`）。キャラを 1 人呼ぶ、文字で話す、マイクのオン/オフ、会話の履歴、SRD の表示（立ち位置・背景・窓・小物・明るさ・首）。Riko.exe とは `/ws/vrm` の `{t:"srd"}`（ウィンドウ → Riko.exe）と `/api/srd/state`・`/api/srd/heard`（Riko.exe → 本体 → `{t:"srd_state"}`・`{t:"srd_heard"}`）でやり取りする。
+
+## ほかの AI の通知・確認（12/13）
+
+Claude や muse からの通知・確認を、AI ごとのミニキャラ（Claude は橙のたこ、muse は紫のしずく）がリコの足元まで歩いてきて話し、声の返事を返す。`docs/agents.md`。

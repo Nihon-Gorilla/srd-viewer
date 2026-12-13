@@ -28,7 +28,8 @@ namespace SRDViewer
         ClientWebSocket _vrm, _stt;
         CancellationTokenSource _cts;
         readonly ConcurrentQueue<string> _inbox = new ConcurrentQueue<string>();
-        readonly ConcurrentQueue<byte[]> _sttOut = new ConcurrentQueue<byte[]>();
+        // 送るもの: byte[] = 1 発話の音、string = その前に送る文字の指示（{"t":"route","to":"agent"} = 次の発話は文字にするだけでキャラに渡さない）
+        readonly ConcurrentQueue<object> _sttOut = new ConcurrentQueue<object>();
         int _myId, _owner;
         volatile bool _vrmOpen, _sttOpen;
 
@@ -105,6 +106,7 @@ namespace SRDViewer
             StartMic();
             BuildCaption();
             StartPanel();
+            StartAgents();
             _cts = new CancellationTokenSource();
             _ = Connect(_cts.Token);
         }
@@ -207,8 +209,11 @@ namespace SRDViewer
                         var recv = SttRecv(ws, ct);
                         while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested && _vrmOpen)
                         {
-                            if (_sttOut.TryDequeue(out var pcm))
-                                await ws.SendAsync(new ArraySegment<byte>(pcm), WebSocketMessageType.Binary, true, ct);
+                            if (_sttOut.TryDequeue(out var item))
+                            {
+                                if (item is string ctl) await SendText(ws, ctl, ct);
+                                else await ws.SendAsync(new ArraySegment<byte>((byte[])item), WebSocketMessageType.Binary, true, ct);
+                            }
                             else await Task.Delay(30, ct);
                             if (recv.IsCompleted) break;
                         }
@@ -295,9 +300,10 @@ namespace SRDViewer
         {
             while (_inbox.TryDequeue(out var m)) Handle(m);
             UpdatePanel();
+            UpdateAgents();
 
             // 口: 再生している声の大きさ
-            if (avatar != null) avatar.Talk = Mathf.Clamp01(_level * 6f);
+            if (avatar != null) avatar.Talk = Mathf.Clamp01(_rikoLevel * 6f);   // キャラ（AI の通知役）の声では口を動かさない
             if (rig == null) rig = GetComponentInChildren<VrmRig>();
             if (rig != null && Time.time > _actUntil && _actExpr != null) { foreach (var k in _actExpr) rig.moodExpr.Remove(k); _actExpr = null; ApplyMood(); }
 
@@ -328,6 +334,12 @@ namespace SRDViewer
                 if (tt == "stt")
                 {
                     var text = Str(m, "text");
+                    if (Str(m, "route") == "agent" || _agentRouted > 0)   // 通知役への返事（キャラには渡していない）
+                    {
+                        if (_agentRouted > 0) _agentRouted--;
+                        OnAgentHeard(text, Str(m, "route") == "agent");
+                        return;
+                    }
                     if (!string.IsNullOrEmpty(text))
                     {
                         Caption("あなた: " + text, 3f); Debug.Log($"[RikoLink] 聞き取り「{text}」");
@@ -345,6 +357,8 @@ namespace SRDViewer
             {
                 case "_pub": ApplyPublic(); break;
                 case "_panel": OnPanel(m); break;
+                case "_agent_answer": OnAgentAnswerMsg(m); break;
+                case "_agent_cancel": OnAgentCancelMsg(m); break;
                 case "_open": Debug.Log($"[RikoLink] 本体につながった（{url}）"); _ = AskCast(); break;
                 case "cast": OnCast(m); break;
                 case "srd": OnSrd(m); break;
@@ -434,9 +448,10 @@ namespace SRDViewer
         internal void Fill(float[] data, int channels)
         {
             var step = (double)InRate / _outRate;
-            float sum = 0; int got = 0;
+            float sum = 0, sumR = 0, sumA = 0; int got = 0;
             lock (_lock)
             {
+                if (!_aPrimed && _aCount >= InRate * 12 / 100) _aPrimed = true;
                 if (!_primed && _rCount >= InRate * 12 / 100) _primed = true;   // 120ms たまってから鳴らし始める（途切れ防止）
                 for (var i = 0; i < data.Length; i += channels)
                 {
@@ -450,17 +465,34 @@ namespace SRDViewer
                         got++; _played++;
                     }
                     else if (_primed) { _primed = false; _rCount = 0; }
+                    sumR += v * v;
+                    // 通知役（AI ごとのミニキャラ）の声を重ねる
+                    float va = 0;
+                    if (_aPrimed && _aCount > 1)
+                    {
+                        var a = _aRing[_aHead]; var b = _aRing[(_aHead + 1) % _aRing.Length];
+                        va = a + (b - a) * (float)_aFrac;
+                        _aFrac += step * _aRate;
+                        while (_aFrac >= 1 && _aCount > 1) { _aFrac -= 1; _aHead = (_aHead + 1) % _aRing.Length; _aCount--; }
+                        got++;
+                    }
+                    else if (_aPrimed) { _aPrimed = false; _aCount = 0; }
+                    sumA += va * va;
+                    v += va;
                     for (var c = 0; c < channels; c++) data[i + c] = v;
                     sum += v * v;
                 }
             }
-            _level = got > 0 ? Mathf.Sqrt(sum / Mathf.Max(1, data.Length / channels)) : 0f;
+            var nf = Mathf.Max(1, data.Length / channels);
+            _level = got > 0 ? Mathf.Sqrt(sum / nf) : 0f;   // 割り込みの判定（回り込み）は両方の声を合わせた大きさで
+            _rikoLevel = Mathf.Sqrt(sumR / nf);
+            _agentLevel = Mathf.Sqrt(sumA / nf);
             if (got > 0) _lastAudioRt = Now();
         }
 
         static readonly System.Diagnostics.Stopwatch _sw = System.Diagnostics.Stopwatch.StartNew();
         static float Now() => (float)_sw.Elapsed.TotalSeconds;
-        bool SpeakingNow => _rCount > 0 || Now() - _lastAudioRt < 0.6f;
+        bool SpeakingNow => _rCount > 0 || _aCount > 0 || Now() - _lastAudioRt < 0.6f;
 
         // ───────── マイクと発話の区切り（ブラウザの /vrm と同じやり方） ─────────
 
@@ -584,7 +616,10 @@ namespace SRDViewer
         {
             Debug.Log(TraceText());
             _barged = true;
+            var rikoTalking = _rCount > 0;
+            if (_aCount > 0) { ClearAgentAudio(); _agentBarged = true; }   // 通知役の話の途中で答えた
             ClearAudio();
+            if (!rikoTalking && _agentBarged) { Caption("（聞いてる…）", 30f); return; }
             Debug.Log($"[RikoLink] 割り込み（人の声 {_real:F0}ms、マイク {_micRms:F3}・キャラの声 {_level:F3}）");
             if (!PublicMode) _ = Http.PostAsync(url + "/api/interrupt", new System.Net.Http.StringContent("{}", Encoding.UTF8, "application/json"));
             Caption("（聞いてる…）", 30f);
@@ -609,6 +644,8 @@ namespace SRDViewer
                     pcm[o++] = (byte)(s & 0xff); pcm[o++] = (byte)((s >> 8) & 0xff);
                 }
             _utter.Clear();
+            if (AgentWantsAnswer) { _sttOut.Enqueue("{\"t\":\"route\",\"to\":\"agent\"}"); _agentRouted++; }
+            _agentBarged = false;
             _sttOut.Enqueue(pcm);
             Caption("（聞き取り中…）", 10f);
         }
@@ -650,6 +687,7 @@ namespace SRDViewer
         {
             if (_cap == null) return;
             _cap.text = Wrap(text, 18);
+            _cap.color = Color.white;
             _capUntil = Time.time + seconds;
         }
 

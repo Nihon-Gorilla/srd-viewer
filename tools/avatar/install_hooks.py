@@ -17,7 +17,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 HOOK = HERE / "claude_hook.py"
 EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "Notification",
-          "SubagentStop", "PreCompact", "Stop", "SessionEnd"]
+          "SubagentStop", "PreCompact", "Stop", "SessionEnd", "PermissionRequest"]
+# PermissionRequest は Riko.exe のミニキャラが声で「やっていい？」と聞いて返事を待つので長め（返事が無ければいつもの確認画面）
+TIMEOUTS = {"PermissionRequest": 75, "Stop": 5, "Notification": 5}
 TOOL_EVENTS = {"PreToolUse"}
 
 
@@ -43,8 +45,8 @@ def main():
     for ev in EVENTS:
         entries = [e for e in hooks.get(ev, []) if not ours(e)]
         if not args.uninstall:
-            e = {"hooks": [{"type": "command", "command": command, "timeout": 3}]}
-            if ev in TOOL_EVENTS:
+            e = {"hooks": [{"type": "command", "command": command, "timeout": TIMEOUTS.get(ev, 3)}]}
+            if ev in TOOL_EVENTS or ev == "PermissionRequest":
                 e = {"matcher": "*", **e}
             entries.append(e)
         if entries:

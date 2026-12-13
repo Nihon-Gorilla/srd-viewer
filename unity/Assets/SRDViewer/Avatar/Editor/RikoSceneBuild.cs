@@ -101,11 +101,11 @@ namespace SRDViewer.EditorTools
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
-                locationPathName = Output,
+                locationPathName = Arg("-riko-out") ?? Output,   // -riko-out: 動いている Riko.exe を止めずに別の所へ書き出して試す
                 target = BuildTarget.StandaloneWindows64,
                 options = BuildOptions.None,
             });
-            Debug.Log($"[Riko] build {report.summary.result} -> {Output}");
+            Debug.Log($"[Riko] build {report.summary.result} -> {Arg("-riko-out") ?? Output}");
             if (report.summary.result != BuildResult.Succeeded) return 4;
             return 0;
         }

@@ -28,6 +28,10 @@
   .msg.you { align-self:flex-end; background:#2d3442; }
   .msg.her { align-self:flex-start; background:#2f262b; }
   .msg .who { display:block; color:var(--sub); font-size:11px; }
+  .msg.ai { align-self:flex-start; background:#2a2a22; border-left:3px solid var(--ai, #d9775a); }
+  #agentAsk { display:none; border:1px solid var(--ai, #d9775a); border-radius:10px; padding:10px 12px; margin-bottom:10px; background:#24221d; }
+  #agentAsk b { color:var(--ai, #d9775a); }
+  #agentAsk .opts { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
   .msg.sys { align-self:center; color:var(--sub); font-size:12px; background:none; }
   form#say { display:flex; gap:8px; margin-top:10px; }
   #text { flex:1; background:#15161b; border:1px solid var(--line); color:inherit; border-radius:8px; padding:8px 10px; font:inherit; }
@@ -71,6 +75,7 @@
       <button class="btn primary" id="claim" type="button" style="display:none">SRD で話す</button>
       <span class="note" id="micNote"></span>
     </div>
+    <div id="agentAsk"><b id="agentWho"></b> <span class="note" id="agentState"></span><div id="agentText"></div><div class="opts" id="agentOpts"></div></div>
     <div id="log"></div>
     <form id="say">
       <input id="text" autocomplete="off" placeholder="文字で話しかける（Enter で送る）">
@@ -194,6 +199,29 @@ function showMic() {
     : "キャラが話している間は聞きません";
   $("#claim").style.display = st.backend === "main" && !st.here ? "" : "none";
 }
+// ほかの AI（Claude・muse など）からの確認・質問。声でも、ここのボタンでも答えられる
+let agentKey = "";
+function showAgent() {
+  const a = st.agent, box = $("#agentAsk");
+  if (!a || a.note.kind === "info") { box.style.display = "none"; agentKey = ""; return; }
+  box.style.display = ""; box.style.setProperty("--ai", a.color);
+  $("#agentState").textContent = a.note.status === "listening" ? "（返事を待っています。声でも答えられます）" : "";
+  const key = a.note.id + a.note.status;
+  if (key === agentKey) return;
+  agentKey = key;
+  $("#agentWho").textContent = a.name; $("#agentText").textContent = a.note.text;
+  const opts = $("#agentOpts"); opts.innerHTML = "";
+  a.note.options.forEach((o, i) => {
+    const b = document.createElement("button"); b.className = "btn" + (i === 0 ? " primary" : ""); b.type = "button"; b.textContent = o;
+    b.onclick = () => cmd({op:"agent_answer", id:a.note.id, index:i});
+    opts.appendChild(b);
+  });
+  if (!a.note.options.length) {
+    const f = document.createElement("form"); f.innerHTML = '<input id="agentFree" autocomplete="off" placeholder="返事を打つ（Enter）" style="width:100%">';
+    f.onsubmit = e => { e.preventDefault(); const t = $("#agentFree").value.trim(); if (t) cmd({op:"agent_answer", id:a.note.id, index:-1, text:t}); };
+    opts.appendChild(f);
+  }
+}
 $("#mic").onclick = () => st && cmd({op:"mic", on: !st.mic});
 $("#claim").onclick = () => cmd({op:"claim"});
 
@@ -202,7 +230,8 @@ async function poll() {
     st = await (await fetch("/api/panel?since=" + seq)).json();
     $("#dot").classList.toggle("on", !!st.backend);
     $("#connText").textContent = st.backend === "main" ? "本体につないでいます" : st.backend === "public" ? "公開版の riko につないでいます" : "つないでいる先を探しています…";
-    for (const e of st.log) add(e.kind, e.text, e.kind === "her" ? e.who : "");
+    for (const e of st.log) add(e.kind, e.text, e.kind === "her" || e.kind === "ai" ? e.who : "");
+    showAgent();
     seq = st.seq;
     showChars(); showStage(); showMic();
   } catch { $("#dot").classList.remove("on"); $("#connText").textContent = "Riko.exe が動いていません"; }

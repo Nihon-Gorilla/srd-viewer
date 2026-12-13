@@ -126,7 +126,7 @@ namespace SRDViewer
             catch (Exception e) when (!(e is OperationCanceledException)) { Debug.Log($"[RikoLink] 声を作れない: {e.Message}"); }
         }
 
-        bool _pubStt;
+        bool _pubStt, _pubRouteAgent;
         readonly Dictionary<string, PubChar> _pubChars = new Dictionary<string, PubChar>();
         string _pubUrl;
         volatile string _pubActive;
@@ -138,7 +138,10 @@ namespace SRDViewer
         {
             while (!ct.IsCancellationRequested)
             {
-                if (!_sttOut.TryDequeue(out var pcm)) { try { await Task.Delay(50, ct); } catch { return; } continue; }
+                if (!_sttOut.TryDequeue(out var item)) { try { await Task.Delay(50, ct); } catch { return; } continue; }
+                if (item is string ctl) { if (ctl.Contains("\"agent\"")) _pubRouteAgent = true; continue; }
+                var pcm = (byte[])item;
+                var toAgent = _pubRouteAgent; _pubRouteAgent = false;
                 try
                 {
                     var wav = new System.Net.Http.ByteArrayContent(Wav16k(pcm));
@@ -147,7 +150,8 @@ namespace SRDViewer
                     var js = await r.Content.ReadAsStringAsync();
                     if (!r.IsSuccessStatusCode) { Debug.Log($"[RikoLink] 聞き取りに失敗（{(int)r.StatusCode}）: {js}"); _inbox.Enqueue("{\"_stt\":1,\"t\":\"stt\",\"text\":\"\",\"reason\":\"error\"}"); continue; }
                     var text = Str(js, "text").Trim();
-                    _inbox.Enqueue("{\"_stt\":1,\"t\":\"stt\",\"text\":\"" + Esc(text) + "\",\"reason\":\"empty\"}");
+                    _inbox.Enqueue("{\"_stt\":1,\"t\":\"stt\",\"text\":\"" + Esc(text) + "\",\"reason\":\"empty\"" + (toAgent ? ",\"route\":\"agent\"" : "") + "}");
+                    if (toAgent) continue;   // 通知役への返事。キャラには話しかけない
                     var cid = _pubActive;
                     if (text.Length == 0 || cid == null) continue;
                     var body = new System.Net.Http.StringContent("{\"text\":\"" + Esc(text) + "\"}", Encoding.UTF8, "application/json");
