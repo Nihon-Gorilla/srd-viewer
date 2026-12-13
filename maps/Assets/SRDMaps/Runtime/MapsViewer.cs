@@ -21,8 +21,9 @@ namespace SRDMaps
     public partial class MapsViewer : MonoBehaviour
     {
         public Material tileMaterial;      // SRDMaps/ClippedTile
-        public Material uiMaterial;        // URP/Unlit（帯の色）
-        public Material logoMaterial;      // URP/Unlit 半透明（帰属表示の画像）
+        public Material uiMaterial;        // SRDMaps/ScreenUi（帯の色、先に描く）
+        public Material textMaterial;      // SRDMaps/ScreenUi（文字、テクスチャの a だけ使う）
+        public Material logoMaterial;      // SRDMaps/ScreenUi（帰属表示の画像）
 
         // ELF-MN1 の画面（SRD の Prefab の座標、メートル）
         public const float PanelH = 0.1233f, PanelD = 0.0575f, PanelW = 0.068f;
@@ -36,8 +37,10 @@ namespace SRDMaps
         public static Vector3 OnScreen(float x, float u) => new Vector3(x, 0, 0) + ScreenUp * u;
 
         // 箱（pivot の座標。地面が y=0、奥が +z）
-        public Vector3 boxMin = new Vector3(-PanelW / 2, -0.03f, -0.075f);
-        public Vector3 boxMax = new Vector3(PanelW / 2, 0.12f, 0.08f);
+        // 前後は、地面 45°・画面の 2cm 奥・高さ 2cm のとき、手前の端の屋上が約 1.9cm 手前・奥の端の地面が約 4.5cm 奥になる範囲
+        // 横は画面より広く取る（画面より奥の地面は窓の縁で隠れる。画面の幅ちょうどだと、斜めから見た時に奥の端の外の空が見える）
+        public Vector3 boxMin = new Vector3(-0.05f, -0.03f, -0.06f);
+        public Vector3 boxMax = new Vector3(0.05f, 0.12f, 0.075f);
 
         MapsConfig _cfg;
         Transform _pivot, _yaw, _exag;
@@ -172,17 +175,22 @@ namespace SRDMaps
             if (_tiles == null) return;
             var serial = ++_sampleSerial;
             var pts = new List<double3>();
+            var local = new List<Vector2>();
             var h = _cfg.heading * Math.PI / 180;
             var s = Scale;
             var coslat = Math.Cos(_cfg.lat * Math.PI / 180);
-            for (var iz = 0; iz < 5; iz++)
-            for (var ix = 0; ix < 5; ix++)
+            // 9x9 の格子と中心（塔のように細い物は中心にあることが多い）
+            var grid = new List<Vector2> { Vector2.zero };
+            for (var iz = 0; iz < 9; iz++)
+            for (var ix = 0; ix < 9; ix++)
+                grid.Add(new Vector2(Mathf.Lerp(-PanelW / 2, PanelW / 2, (ix + 0.5f) / 9), Mathf.Lerp(boxMin.z, boxMax.z, (iz + 0.5f) / 9)));
+            foreach (var g in grid)
             {
-                var x = Mathf.Lerp(boxMin.x, boxMax.x, 0.1f + 0.2f * ix);
-                var z = Mathf.Lerp(boxMin.z, boxMax.z, 0.1f + 0.2f * iz);
+                var x = g.x; var z = g.y;
                 var east = (x * Math.Cos(h) + z * Math.Sin(h)) / s;
                 var north = (-x * Math.Sin(h) + z * Math.Cos(h)) / s;
                 pts.Add(new double3(_cfg.lon + east / (111320 * coslat), _cfg.lat + north / 111320, 0));
+                local.Add(new Vector2(x, z));
             }
             CesiumSampleHeightResult r;
             try { r = await _tiles.SampleHeightMostDetailed(pts.ToArray()); }
@@ -203,8 +211,27 @@ namespace SRDMaps
                 _cfg.exaggeration = range > _cfg.popLimit ? (float)(_cfg.popLimit / range) : 1f;
                 _cfg.exaggeration = Mathf.Max(0.05f, _cfg.exaggeration);
             }
-            Debug.Log($"[Maps] 高さ: 地面 {ground:F1}m 最高 {top:F1}m（{hs.Count}/{pts.Count} 点）倍率 {_cfg.exaggeration:F2}");
             ApplyAll();
+            // 画面からの奥行き（手前がマイナス）: 測った点の高さをそのまま箱の中に置いて求める
+            float near = float.MaxValue, far = float.MinValue;
+            for (var i = 0; i < r.longitudeLatitudeHeightPositions.Length; i++)
+            {
+                if (!r.sampleSuccess[i]) continue;
+                var y = (float)((r.longitudeLatitudeHeightPositions[i].z - ground) * Scale * _cfg.exaggeration);
+                var d = DepthFromScreen(new Vector3(local[i].x, y, local[i].y));
+                near = Mathf.Min(near, d); far = Mathf.Max(far, d);
+            }
+            _depthRange = new Vector2(near, far);
+            Debug.Log($"[Maps] 高さ: 地面 {ground:F1}m 最高 {top:F1}m（{hs.Count}/{pts.Count} 点）倍率 {_cfg.exaggeration:F2} 奥行き {near * 100:F1}〜{far * 100:F1}cm");
+        }
+
+        Vector2 _depthRange = new Vector2(float.NaN, float.NaN);
+
+        /// <summary>箱（pivot）の点が画面からどれだけ奥か [m]（手前がマイナス）。</summary>
+        public float DepthFromScreen(Vector3 pivotLocal)
+        {
+            var p = transform.InverseTransformPoint(_pivot.TransformPoint(pivotLocal));
+            return Vector3.Dot(p - ScreenCenter, ScreenInward);
         }
 
         void Update()
@@ -226,17 +253,65 @@ namespace SRDMaps
         float _nextCamScan;
         readonly List<Camera> _cams = new List<Camera>();
 
-        /// <summary>Cesium にタイルを選ばせるカメラ = SRD の目のカメラ（実行中に Plugin が作る）。</summary>
+        /// <summary>
+        /// Cesium にタイルを選ばせるカメラ。SRD の目のカメラは投影が斜め（画面の窓に合わせた off-axis）なのに、
+        /// Cesium は fieldOfView と aspect の対称な視野で見えないタイルを捨てるので、画面の下の方のタイルが読まれない。
+        /// そこで見る人の頭（WatcherCamera）の位置から画面の中心を向き、画面と箱がまるごと入る視野の、描かないカメラを渡す。
+        /// SRD が無い時（MapsPreview）は普通のカメラをそのまま使う。
+        /// </summary>
         void UpdateCameras()
         {
-            if (Time.unscaledTime < _nextCamScan) return;
+            if (Time.unscaledTime < _nextCamScan && (_cullCam == null || _watcher != null)) { PlaceCullCamera(); return; }
             _nextCamScan = Time.unscaledTime + 1f;
             var all = FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            var changed = all.Length != _camMgr.additionalCameras.Count || all.Any(c => !_camMgr.additionalCameras.Contains(c));
+            _watcher = all.FirstOrDefault(c => c.name == "WatcherCamera");
+            List<Camera> use;
+            if (_watcher != null)
+            {
+                if (_cullCam == null)
+                {
+                    var go = new GameObject("CesiumCullCamera");
+                    go.transform.SetParent(transform, false);
+                    _cullCam = go.AddComponent<Camera>();
+                    _cullCam.enabled = false;   // 描かない。位置と視野だけ Cesium に使わせる
+                    _cullCam.targetTexture = new RenderTexture(1080, 2160, 0);
+                    _cullCam.nearClipPlane = 0.02f;
+                    _cullCam.farClipPlane = 5f;
+                }
+                use = new List<Camera> { _cullCam };
+            }
+            else use = all.Where(c => c != _cullCam).ToList();
+            PlaceCullCamera();
+            var changed = use.Count != _camMgr.additionalCameras.Count || use.Any(c => !_camMgr.additionalCameras.Contains(c));
             if (!changed) return;
             _camMgr.additionalCameras.Clear();
-            _camMgr.additionalCameras.AddRange(all);
-            Debug.Log("[Maps] タイル選びのカメラ: " + string.Join(", ", all.Select(c => c.name)));
+            _camMgr.additionalCameras.AddRange(use);
+            Debug.Log("[Maps] タイル選びのカメラ: " + string.Join(", ", use.Select(c => c.name)));
+        }
+
+        Camera _cullCam, _watcher;
+
+        void PlaceCullCamera()
+        {
+            if (_cullCam == null || _watcher == null) return;
+            var eye = transform.InverseTransformPoint(_watcher.transform.position);
+            var t = _cullCam.transform;
+            t.localPosition = eye;
+            t.LookAt(transform.TransformPoint(ScreenCenter), transform.up);
+            // 画面の四隅と箱の手前・奥の端が入る角度（縦・横）を求める
+            float maxV = 0, maxH = 0;
+            var top = PanelH / Mathf.Cos(PanelTilt * Mathf.Deg2Rad);
+            foreach (var u in new[] { -0.01f, top + 0.01f })
+            foreach (var x in new[] { -PanelW / 2 - 0.01f, PanelW / 2 + 0.01f })
+            {
+                var d = t.InverseTransformPoint(transform.TransformPoint(OnScreen(x, u)));
+                if (d.z <= 0.01f) continue;
+                maxV = Mathf.Max(maxV, Mathf.Abs(d.y / d.z));
+                maxH = Mathf.Max(maxH, Mathf.Abs(d.x / d.z));
+            }
+            if (maxV <= 0) return;
+            _cullCam.fieldOfView = 2 * Mathf.Atan(maxV * 1.1f) * Mathf.Rad2Deg;
+            _cullCam.aspect = Mathf.Max(0.2f, maxH / maxV);
         }
 
         static readonly int WorldToBox = Shader.PropertyToID("_SrdMapsWorldToBox");
@@ -260,6 +335,7 @@ namespace SRDMaps
         public void Say(string msg, float seconds = 5f)
         {
             _message = msg;
+            Debug.Log("[Maps] 表示: " + msg);
             _messageUntil = Time.unscaledTime + seconds;
         }
 
@@ -292,7 +368,7 @@ namespace SRDMaps
                 $"\"lat\":{_cfg.lat.ToString("R", inv)},\"lon\":{_cfg.lon.ToString("R", inv)}," +
                 $"\"width\":{_cfg.width.ToString("F1", inv)},\"heading\":{_cfg.heading.ToString("F1", inv)}," +
                 $"\"tilt\":{_cfg.tilt.ToString("F1", inv)},\"depth\":{_cfg.depth.ToString("F4", inv)}," +
-                $"\"exaggeration\":{_cfg.exaggeration.ToString("F3", inv)},\"groundHeight\":{_targetH.ToString("F1", inv)}," +
+                $"\"exaggeration\":{_cfg.exaggeration.ToString("F3", inv)},\"nearCm\":{(float.IsNaN(_depthRange.x) ? "null" : (_depthRange.x * 100).ToString("F2", inv))},\"farCm\":{(float.IsNaN(_depthRange.y) ? "null" : (_depthRange.y * 100).ToString("F2", inv))},\"groundHeight\":{_targetH.ToString("F1", inv)}," +
                 $"\"place\":\"{Esc(_place)}\",\"hasKey\":{(string.IsNullOrEmpty(_cfg.Key) ? "false" : "true")}," +
                 $"\"loadProgress\":{(_tiles != null ? _tiles.ComputeLoadProgress() : 0).ToString("F1", inv)}," +
                 $"\"error\":\"{Esc(_loadError ?? "")}\",\"message\":\"{Esc(Time.unscaledTime < _messageUntil ? _message : "")}\"" +

@@ -54,21 +54,19 @@ namespace SRDMaps.EditorTools
             var tileShader = Shader.Find("SRDMaps/ClippedTile");
             if (tileShader == null) { Debug.LogError("[Maps] SRDMaps/ClippedTile が無い"); return 2; }
             var tileMat = Mat(Dir + "/Materials/ClippedTile.mat", () => new Material(tileShader));
-            var unlit = Shader.Find("Universal Render Pipeline/Unlit");
-            var uiMat = Mat(Dir + "/Materials/MapsUi.mat", () => new Material(unlit));
-            var logoMat = Mat(Dir + "/Materials/MapsLogo.mat", () =>
+            var uiShader = Shader.Find("SRDMaps/ScreenUi");
+            Material Ui(string name, int queue, bool alphaFromTex)
             {
-                var m = new Material(unlit);
-                m.SetFloat("_Surface", 1);
-                m.SetFloat("_Blend", 0);
-                m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-                m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-                m.SetFloat("_ZWrite", 0);
-                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-                m.renderQueue = 3000;
-                m.SetOverrideTag("RenderType", "Transparent");
+                var m = Mat(Dir + "/Materials/" + name + ".mat", () => new Material(uiShader));
+                m.shader = uiShader;
+                m.renderQueue = queue;
+                m.SetFloat("_AlphaFromTex", alphaFromTex ? 1 : 0);
+                EditorUtility.SetDirty(m);
                 return m;
-            });
+            }
+            var uiMat = Ui("MapsUi", 4000, false);
+            var textMat = Ui("MapsText", 4001, true);
+            var logoMat = Ui("MapsLogo", 4001, false);
             AssetDatabase.SaveAssets();
 
             // Boot
@@ -84,13 +82,13 @@ namespace SRDMaps.EditorTools
             srd.name = "PortraitSRDisplayManager";
             var bd = srd.AddComponent<SRDViewer.Calibration.SrdBackdrop>();
             bd.color = Sky;
-            AddViewer(srd.transform, tileMat, uiMat, logoMat);
+            AddViewer(srd.transform, tileMat, uiMat, textMat, logoMat);
             EditorSceneManager.SaveScene(scene, "Assets/Scenes/Maps.unity");
 
             // MapsPreview（SRD なし。SRD の Prefab と同じ座標の root に地図と、見る人の位置のカメラ）
             var pv = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var root = new GameObject("SRDSpace (preview)");
-            var viewer = AddViewer(root.transform, tileMat, uiMat, logoMat);
+            var viewer = AddViewer(root.transform, tileMat, uiMat, textMat, logoMat);
             var camGo = new GameObject("PreviewCamera");
             camGo.transform.SetParent(root.transform, false);
             var cam = camGo.AddComponent<Camera>();
@@ -117,13 +115,14 @@ namespace SRDMaps.EditorTools
             return report.summary.result == BuildResult.Succeeded ? 0 : 4;
         }
 
-        static MapsViewer AddViewer(Transform parent, Material tile, Material ui, Material logo)
+        static MapsViewer AddViewer(Transform parent, Material tile, Material ui, Material text, Material logo)
         {
             var go = new GameObject("Maps");
             go.transform.SetParent(parent, false);
             var v = go.AddComponent<MapsViewer>();
             v.tileMaterial = tile;
             v.uiMaterial = ui;
+            v.textMaterial = text;
             v.logoMaterial = logo;
             return v;
         }

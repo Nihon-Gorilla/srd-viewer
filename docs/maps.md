@@ -57,11 +57,15 @@ maps\Builds\SRDMaps\SRDMaps.exe -force-device-index 1 -srd-autoconnect
 
 ### 置き方
 
-- 地面は画面の中心から `depth`（既定 1.2cm）奥を通り、水平から `tilt`（既定 40°）手前へ起こした面。画面は 25° 奥へ倒れている。
-- 箱（地面に沿って幅 6.8cm・前後 15.5cm・高さ 15cm）の外のタイルはシェーダー（`SRDMaps/ClippedTile`）で捨てる。
+- 地面は画面の中心から `depth`（既定 2cm）奥を通り、水平から `tilt`（既定 45°）手前へ起こした面。画面は 25° 奥へ倒れている。
+- 箱（地面に沿って幅 10cm・前後 13.5cm・高さ 15cm）の外のタイルはシェーダー（`SRDMaps/ClippedTile`）で捨てる。
+  幅は画面（6.8cm）より広い。画面より奥は窓の縁で隠れるので、斜めから見ても端の外の空が見えない。
   地図は地球全体なので、残すと画面のずっと奥まで地面が続き、二重に見える。
-- 場所を変えると、箱の中の 25 点の高さを測る。低い方から 2 割の高さを地面にし、`autoHeight` の間は
-  地面から一番高い所までが `popLimit`（3cm）に収まるよう高さの倍率を下げる（高い建物・山で飛び出しすぎない）。
+- 場所を変えると、箱の中の 82 点（9x9 と中心）の高さを測る。低い方から 2 割の高さを地面にし、`autoHeight` の間は
+  地面から一番高い所までが `popLimit`（2cm）に収まるよう高さの倍率を下げる（高い建物・山で飛び出しすぎない）。
+- HUD に「手前 ○cm・奥 ○cm」（測った点の画面からの奥行き）を出す。既定の置き方で手前は 2cm 未満。
+- Cesium は目のカメラの斜めの投影を知らず、対称な視野でタイルを捨てる（画面の下の方が読まれなかった）。
+  見る人の頭（WatcherCamera）から画面全体が入る視野の、描かないカメラ（CesiumCullCamera）でタイルを選ばせる。
 - 背景は明るい空色（SrdBackdrop）。12/12 の検証で、暗い背景ほど二重が目立った。
 
 ### 帰属表示（Google の規約）
@@ -92,3 +96,5 @@ maps\Builds\SRDMaps\SRDMaps.exe -maps-preview -screen-fullscreen 0 -screen-width
 - `-maps-eye -0.032` / `0.032`: カメラを左右の目の位置へずらす（視差の確認）。
 - `-maps-view "tilt=45&depth=0.015"`: 起動時に見え方を変える。
 - `-maps-shot <png>`: 読み込みが落ち着いたら 1080x2160 で撮る。
+- ELF-MN1 の目ごとの画像: `-force-device-index 1 -srd-autoconnect -srd-dumpeyes -srd-dumpdelay 25`
+  → `%USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Maps\eyes_*.png`（地図の読み込みを待つため 25 秒後）。

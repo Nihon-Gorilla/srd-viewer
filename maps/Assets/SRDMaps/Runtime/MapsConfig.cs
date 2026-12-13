@@ -15,11 +15,11 @@ namespace SRDMaps
         public double lon = 139.767125;
         public double width = 450;           // 箱の幅に入れる範囲 [m]
         public double heading = 0;           // 画面の奥が向く方角（北から時計回り）[度]
-        public float tilt = 40f;             // 地面の傾き（水平から手前へ起こす角度）[度]
-        public float depth = 0.012f;         // 地面の中心を画面からどれだけ奥に置くか [m]
+        public float tilt = 45f;             // 地面の傾き（水平から手前へ起こす角度）[度]
+        public float depth = 0.02f;          // 地面の中心を画面からどれだけ奥に置くか [m]
         public float exaggeration = 1f;      // 高さの倍率（1 = 実寸）
         public bool autoHeight = true;       // 場所を変えたら、高さの倍率を箱の奥行きに収まるよう自動で決める
-        public float popLimit = 0.03f;       // 自動で決める時の、地面の低い所から高い所までの最大 [m]
+        public float popLimit = 0.02f;       // 自動で決める時の、地面の低い所から高い所までの最大 [m]
         public float contrast = 0.9f;        // 1 = 写真のまま。下げると二重が目立ちにくい
         public bool clip = true;             // 箱の外を消す
         public float sse = 16f;              // タイルの細かさ（Cesium の maximumScreenSpaceError、小さいほど細かい）

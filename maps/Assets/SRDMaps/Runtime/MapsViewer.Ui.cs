@@ -19,13 +19,14 @@ namespace SRDMaps
     public partial class MapsViewer
     {
         Transform _ui;
-        TextMesh _hud, _credit;
+        TextMesh _hud, _credit, _brand;
         Renderer _topBand, _bottomBand;
         readonly List<Renderer> _logos = new List<Renderer>();
         MaterialPropertyBlock _mpb;
         Font _font;
+        Material _textMat;
 
-        const float CreditChar = 0.00030f, HudChar = 0.00036f;
+        const float CreditChar = 0.00030f, HudChar = 0.00036f, BrandChar = 0.00042f;
         static readonly Color BandColor = new Color(0.93f, 0.93f, 0.91f);
         static readonly Color InkColor = new Color(0.18f, 0.18f, 0.2f);
 
@@ -35,10 +36,16 @@ namespace SRDMaps
             _ui = new GameObject("ScreenUi").transform;
             _ui.SetParent(transform, false);
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            // 文字は ScreenUi（ZTest Always）でフォントのテクスチャを使う。動的フォントはテクスチャが作り直されるので追う
+            _textMat = new Material(textMaterial) { mainTexture = _font.material.mainTexture };
+            Font.textureRebuilt += f => { if (f == _font && _textMat != null) _textMat.mainTexture = _font.material.mainTexture; };
             _topBand = MakeQuad("TopBand", uiMaterial, BandColor);
             _bottomBand = MakeQuad("BottomBand", uiMaterial, BandColor);
             _hud = MakeText("Hud", HudChar, TextAnchor.UpperLeft);
             _credit = MakeText("Credits", CreditChar, TextAnchor.LowerLeft);
+            // Google Maps の表示（規約: ロゴが出せない時は「Google Maps」の文字）
+            _brand = MakeText("GoogleMaps", BrandChar, TextAnchor.LowerLeft);
+            _brand.text = "Google Maps";
         }
 
         Renderer MakeQuad(string name, Material mat, Color color)
@@ -68,7 +75,7 @@ namespace SRDMaps
             go.transform.SetParent(_ui, false);
             var t = go.AddComponent<TextMesh>();
             t.font = _font;
-            go.GetComponent<MeshRenderer>().sharedMaterial = _font.material;
+            go.GetComponent<MeshRenderer>().sharedMaterial = _textMat;
             t.fontSize = 48;
             t.characterSize = size;
             t.anchor = anchor;
@@ -96,7 +103,8 @@ namespace SRDMaps
         {
             var sb = new StringBuilder();
             var placeLine = (_place.Length > 0 ? _place + "  " : "") +
-                $"{_cfg.lat:F5}, {_cfg.lon:F5}  幅 {(_cfg.width >= 1000 ? (_cfg.width / 1000).ToString("F1") + "km" : _cfg.width.ToString("F0") + "m")}  {Compass(_cfg.heading)}";
+                $"{_cfg.lat:F5}, {_cfg.lon:F5}  幅 {(_cfg.width >= 1000 ? (_cfg.width / 1000).ToString("F1") + "km" : _cfg.width.ToString("F0") + "m")}  {Compass(_cfg.heading)}" +
+                (float.IsNaN(_depthRange.x) ? "" : $"  手前 {Mathf.Max(0, -_depthRange.x) * 100:F1}cm・奥 {_depthRange.y * 100:F1}cm");
             sb.Append(placeLine);
             if (_typing)
                 sb.Append("\n探す: ").Append(_typed).Append(Input.compositionString).Append("▌  （Enter で決定・Esc でやめる）");
@@ -226,7 +234,7 @@ namespace SRDMaps
                 var w = logoH * tex.width / Mathf.Max(1, tex.height);
                 var r = MakeQuad("Logo" + id, logoMaterial, Color.white);
                 r.GetPropertyBlock(_mpb);
-                _mpb.SetTexture("_BaseMap", tex);
+                _mpb.SetTexture("_MainTex", tex);
                 r.SetPropertyBlock(_mpb);
                 r.transform.localRotation = Quaternion.Euler(PanelTilt, 0, 0);
                 r.transform.localPosition = OnScreen(x + w / 2, u0 + logoH / 2) - ScreenInward * 0.0003f;
@@ -238,7 +246,11 @@ namespace SRDMaps
             _credit.text = text;
             var lines = text.Length == 0 ? 0 : text.Count(c => c == '\n') + 1;
             var lh = LineHeight(CreditChar);
-            var textBottom = u0 + (_logos.Count > 0 ? logoH + 0.0008f : 0);
+            _brand.gameObject.SetActive(_logos.Count == 0);
+            var brandH = _logos.Count == 0 ? LineHeight(BrandChar) : 0;
+            _brand.transform.localRotation = Quaternion.Euler(PanelTilt, 0, 0);
+            _brand.transform.localPosition = OnScreen(x0, u0) - ScreenInward * 0.0002f;
+            var textBottom = u0 + (_logos.Count > 0 ? logoH + 0.0008f : brandH + 0.0004f);
             _credit.transform.localRotation = Quaternion.Euler(PanelTilt, 0, 0);
             _credit.transform.localPosition = OnScreen(x0, textBottom) - ScreenInward * 0.0002f;
             PlaceBand(_bottomBand.transform, -0.002f, textBottom + lines * lh + 0.0015f);

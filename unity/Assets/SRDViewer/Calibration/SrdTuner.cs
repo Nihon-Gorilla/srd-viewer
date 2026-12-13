@@ -227,18 +227,26 @@ namespace SRDViewer.Calibration
 
         bool _dumped;
 
-        /// <summary>検証用: -srd-dumpeyes で、接続 8 秒後に左右の目のカメラの画像を persistentDataPath/eyes_*.png に書き出す。</summary>
+        /// <summary>検証用: -srd-dumpeyes で、接続 8 秒後（-srd-dumpdelay で変える）に左右の目のカメラの画像を persistentDataPath/eyes_*.png に書き出す。</summary>
         void DumpEyes()
         {
             if (_dumped || Array.IndexOf(Environment.GetCommandLineArgs(), "-srd-dumpeyes") < 0) return;
             if (_connectedAt < 0) _connectedAt = Time.unscaledTime;
-            if (Time.unscaledTime - _connectedAt < 8f) return;
+            if (Time.unscaledTime - _connectedAt < DumpDelay()) return;
             _dumped = true;
             // 画面そのもの（SRD 側ウィンドウのバックバッファ）を同じフレームで保存
             ScreenCapture.CaptureScreenshot(Path.Combine(Application.persistentDataPath, "eyes_Screen.png"));
             StartCoroutine(DumpEyesAtEndOfFrame());
         }
         float _connectedAt = -1;
+
+        /// <summary>-srd-dumpdelay &lt;秒&gt;（既定 8）: 読み込みに時間がかかる場面（地図など）で遅らせる。</summary>
+        static float DumpDelay()
+        {
+            var a = Environment.GetCommandLineArgs();
+            var i = Array.IndexOf(a, "-srd-dumpdelay");
+            return i >= 0 && i + 1 < a.Length && float.TryParse(a[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 8f;
+        }
 
         System.Collections.IEnumerator DumpEyesAtEndOfFrame()
         {
