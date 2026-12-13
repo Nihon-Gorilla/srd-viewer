@@ -56,7 +56,8 @@ namespace SRDViewer
         // 割り込み（本体の config.stt.barge_in=true で有効。ブラウザの /vrm と同じ考え方）。
         // キャラが話している間も聞き、こちらの声が barge_ms 続いたら声を止めて本体に /api/interrupt を送る。
         // ELF-MN1 はスピーカーとマイクが同じ箱なので、話している間はキャラの声の大きさ×echo_ratio より大きい音だけを人の声とみなす。
-        bool _bargeOn, _barged; float _bargeMs = 450, _echoRatio = 4f, _real;
+        bool _bargeOn, _barged; float _bargeMs = 450, _echoRatio = 3f, _holdMs = 400, _real;
+        readonly float[] _lvHist = new float[50]; int _lvI;
         volatile float _micRms, _micPeakBusy, _micPeakIdle; float _dropUntil;
         readonly System.Collections.Generic.List<float[]> _pre = new System.Collections.Generic.List<float[]>();
         readonly System.Collections.Generic.List<float[]> _utter = new System.Collections.Generic.List<float[]>();
@@ -512,8 +513,18 @@ namespace SRDViewer
             if (!voiced && !_speaking) _floor = Mathf.Max(0.001f, _floor * 0.995f + Mathf.Min(rms, 0.05f) * 0.005f);
             var busy = SpeakingNow;
             _micRms = rms;
+            _tr[_trI] = (rms, _level, busy, voiced); _trI = (_trI + 1) % _tr.Length;
             if (busy) _micPeakBusy = Mathf.Max(_micPeakBusy * 0.999f, rms / Mathf.Max(0.002f, _level)); else _micPeakIdle = Mathf.Max(_micPeakIdle * 0.999f, rms);
-            var real = voiced && (!busy || rms > _level * _echoRatio);   // キャラの声の回り込みより大きい = 人の声
+            // キャラの声の大きさは「直近 hold_ms の最大」を使う（2026-12-13 実測）。
+            // ここで測る大きさ（再生バッファに渡した時点）から、マイクに届くまで約 200ms 遅れる（スピーカー→マイクは約 60ms、残りは再生側のバッファ）。
+            // その瞬間の大きさと比べると、単語の切れ目で 0 になった瞬間に遅れて届くキャラの声を人の声と取り違え、
+            // そのコマが積もって割り込んでいた（12 秒の台詞で 66 コマ。直近の最大と比べると 1 コマ）。既定 400ms は 200ms の遅れに余裕を見たもの。
+            // 直近の最大と比べると、話している間はマイクがほぼ効かず、文の隙間（hold_ms より長い無音）では元の感度に戻る。
+            _lvHist[_lvI] = _level; _lvI = (_lvI + 1) % _lvHist.Length;
+            float env = 0; var nh = Mathf.Clamp(Mathf.RoundToInt(_holdMs / FrameMs), 1, _lvHist.Length);
+            for (var i = 1; i <= nh; i++) env = Mathf.Max(env, _lvHist[(_lvI - i + _lvHist.Length) % _lvHist.Length]);
+            var real = voiced && (!busy || rms > env * _echoRatio);   // キャラの声の回り込みより大きい = 人の声
+            _lt[_ltI] = (Now(), rms, _level, env, busy, real); _ltI = (_ltI + 1) % _lt.Length;
             if (!_speaking)
             {
                 _pre.Add(f); if (_pre.Count > 15) _pre.RemoveAt(0);   // 300ms さかのぼって頭を切らない
@@ -531,12 +542,47 @@ namespace SRDViewer
             _utter.Add(f);
             if (voiced) { _sil = 0; _voiced += FrameMs; } else _sil += FrameMs;
             if (real) _real += FrameMs;
+            else if (voiced && busy) _real = Mathf.Max(0, _real - 2 * FrameMs);   // キャラの声が勝っているコマは差し引く（ばらばらの取り違えが積もらないように）
             if (busy && _bargeOn && !_barged && _real >= _bargeMs) Barge();
             if (_sil >= _endMs || _utter.Count * FrameMs >= _maxMs) Finish(busy);
         }
 
+        // 調べもの: 直近 2 秒のマイクの大きさ・キャラの声の大きさ（20ms ごと）。割り込んだ時に記録へ出す
+        readonly (float mic, float lv, bool busy, bool voiced)[] _tr = new (float, float, bool, bool)[100];
+        int _trI;
+        string TraceText()
+        {
+            var sb = new StringBuilder("[RikoLink] 割り込み直前 2 秒（20ms ごと、マイク/キャラの声、*=声あり、b=キャラ話し中）:");
+            for (var i = 0; i < _tr.Length; i++)
+            {
+                var e = _tr[(_trI + i) % _tr.Length];
+                sb.Append(i % 10 == 0 ? "\n " : " ").Append(e.mic.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append('/')
+                  .Append(e.lv.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(e.voiced ? "*" : "").Append(e.busy ? "b" : "");
+            }
+            return sb.ToString();
+        }
+
+        readonly (float t, float mic, float lv, float env, bool busy, bool real)[] _lt = new (float, float, float, float, bool, bool)[1500];
+        int _ltI;
+        void DumpLongTrace()
+        {
+            var sb = new StringBuilder("t,mic,level,env,busy,real\n");
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            for (var i = 0; i < _lt.Length; i++)
+            {
+                var e = _lt[(_ltI + i) % _lt.Length];
+                if (e.t == 0) continue;
+                sb.Append(e.t.ToString("F3", ci)).Append(',').Append(e.mic.ToString("F4", ci)).Append(',').Append(e.lv.ToString("F4", ci)).Append(',')
+                  .Append(e.env.ToString("F4", ci)).Append(',').Append(e.busy ? 1 : 0).Append(',').Append(e.real ? 1 : 0).Append('\n');
+            }
+            var path = System.IO.Path.Combine(Application.persistentDataPath, "vad_trace.csv");
+            System.IO.File.WriteAllText(path, sb.ToString());
+            Debug.Log("[RikoLink] 記録を書いた: " + path);
+        }
+
         void Barge()
         {
+            Debug.Log(TraceText());
             _barged = true;
             ClearAudio();
             Debug.Log($"[RikoLink] 割り込み（人の声 {_real:F0}ms、マイク {_micRms:F3}・キャラの声 {_level:F3}）");
@@ -575,9 +621,9 @@ namespace SRDViewer
             float F(string k, float d) { var x = Regex.Match(s, "\"" + k + "\"\\s*:\\s*([-0-9.eE]+)"); return x.Success && float.TryParse(x.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var r) ? r : d; }
             _startMs = F("start_ms", _startMs); _endMs = F("end_ms", _endMs); _minMs = F("min_ms", _minMs);
             _maxMs = F("max_ms", _maxMs); _ratio = F("ratio", _ratio); _minRms = F("min_rms", _minRms);
-            _bargeMs = F("barge_ms", _bargeMs); _echoRatio = F("echo_ratio", _echoRatio);
+            _bargeMs = F("barge_ms", _bargeMs); _echoRatio = F("echo_ratio", _echoRatio); _holdMs = F("hold_ms", _holdMs);
             _bargeOn = Regex.IsMatch(m, "\"barge_in\"\\s*:\\s*true");
-            Debug.Log($"[RikoLink] 割り込み: {(_bargeOn ? "する" : "しない")}（{_bargeMs}ms、回り込み×{_echoRatio}）");
+            Debug.Log($"[RikoLink] 割り込み: {(_bargeOn ? "する" : "しない")}（{_bargeMs}ms、回り込み×{_echoRatio}、直近 {_holdMs}ms の最大と比べる）");
         }
 
         // ───────── 字幕（画面の下の方、画面の面の上 = 二重にならない） ─────────

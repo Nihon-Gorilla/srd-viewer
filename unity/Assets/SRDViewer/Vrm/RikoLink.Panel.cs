@@ -209,6 +209,7 @@ namespace SRDViewer
             switch (Str(m, "op"))
             {
                 case "claim": break;
+                case "trace": DumpLongTrace(); break;   // 調べもの: 直近 30 秒のマイクとキャラの声の大きさをファイルへ
                 case "char": _ = PanelChar_(Str(m, "id")); break;
                 case "say": _ = PanelSay(Str(m, "text").Trim()); break;
                 default: OnSrd(m); break;   // mic / stage / save / reset
