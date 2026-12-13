@@ -49,3 +49,20 @@ maps/Assets/Shared/Calibration
 maps/Assets/Shared/Calibration.meta
 maps/Assets/Scenes/
 maps/Assets/Scenes.meta
+
+# 動画の深度ビューア（depth/ が Unity プロジェクトのルート。tools/depth-setup.ps1 で SRD Plugin と Calibration を入れる）
+depth/[Ll]ibrary/
+depth/[Tt]emp/
+depth/[Oo]bj/
+depth/[Bb]uilds/
+depth/[Ll]ogs/
+depth/[Uu]ser[Ss]ettings/
+depth/*.csproj
+depth/*.sln
+depth/.vs/
+depth/Assets/SRDisplayUnityPlugin/
+depth/Assets/SRDisplayUnityPlugin.meta
+depth/Assets/Shared/Calibration
+depth/Assets/Shared/Calibration.meta
+depth/Assets/Scenes/
+depth/Assets/Scenes.meta

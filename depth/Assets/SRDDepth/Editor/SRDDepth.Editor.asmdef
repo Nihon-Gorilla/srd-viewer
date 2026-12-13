@@ -1,0 +1,6 @@
+{
+    "name": "SRDDepth.Editor",
+    "references": ["SRDDepth", "SRDViewer.Calibration"],
+    "includePlatforms": ["Editor"],
+    "autoReferenced": false
+}

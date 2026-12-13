@@ -1,0 +1,6 @@
+{
+    "name": "SRDDepth",
+    "references": ["SRDViewer.Calibration"],
+    "allowUnsafeCode": true,
+    "autoReferenced": true
+}
