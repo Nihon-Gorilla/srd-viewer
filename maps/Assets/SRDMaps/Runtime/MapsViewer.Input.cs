@@ -95,7 +95,7 @@ namespace SRDMaps
                 _cfg.heading = (_cfg.heading % 360 + 360) % 360;
                 ApplyAll();
                 MarkDirty();
-                _fitAt = Time.unscaledTime + 0.6f;   // 傾き・向きで手前への出方が変わるので、止まったら測り直す
+                _settleAt = Time.unscaledTime + 0.3f;   // 傾き・向きで手前への出方が変わるので、止まったら決め直す（測り直さない）
             }
         }
 

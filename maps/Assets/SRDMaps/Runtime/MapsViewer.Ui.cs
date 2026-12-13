@@ -20,7 +20,7 @@ namespace SRDMaps
     {
         Transform _ui;
         TextMesh _hud, _credit, _brand;
-        Renderer _topBand, _bottomBand;
+        Renderer _topBand, _bottomBand, _barBack, _barFill;
         readonly List<Renderer> _logos = new List<Renderer>();
         MaterialPropertyBlock _mpb;
         Font _font;
@@ -41,6 +41,10 @@ namespace SRDMaps
             Font.textureRebuilt += f => { if (f == _font && _textMat != null) _textMat.mainTexture = _font.material.mainTexture; };
             _topBand = MakeQuad("TopBand", uiMaterial, BandColor);
             _bottomBand = MakeQuad("BottomBand", uiMaterial, BandColor);
+            // 読み込みのバー（帯の上に描くので、描く順を後ろにした材質）
+            var barMat = new Material(uiMaterial) { renderQueue = uiMaterial.renderQueue + 1 };
+            _barBack = MakeQuad("LoadBarBack", barMat, new Color(0.78f, 0.78f, 0.76f));
+            _barFill = MakeQuad("LoadBarFill", new Material(uiMaterial) { renderQueue = uiMaterial.renderQueue + 2 }, new Color(0.25f, 0.52f, 0.85f));
             _hud = MakeText("Hud", HudChar, TextAnchor.UpperLeft);
             _credit = MakeText("Credits", CreditChar, TextAnchor.LowerLeft);
             // Google Maps の表示（規約: ロゴが出せない時は「Google Maps」の文字）
@@ -91,6 +95,22 @@ namespace SRDMaps
             t.localScale = new Vector3(PanelW + 0.004f, Mathf.Max(0.0001f, u1 - u0), 1);
         }
 
+        /// <summary>板を画面の面に置く: 横 x0〜x1、下辺から u0〜u1 [m]。</summary>
+        static void PlaceRect(Transform t, float x0, float x1, float u0, float u1)
+        {
+            t.localRotation = Quaternion.Euler(PanelTilt, 0, 0);
+            t.localPosition = OnScreen((x0 + x1) / 2, (u0 + u1) / 2);
+            t.localScale = new Vector3(Mathf.Max(0.0001f, x1 - x0), Mathf.Max(0.0001f, u1 - u0), 1);
+        }
+
+        /// <summary>読み込み中か。場所を移って高さを測っている間と、タイル・地面の写真を読んでいる間。</summary>
+        bool IsLoading(out float progress)
+        {
+            progress = LoadProgress;
+            if (_fitBusy) progress = Mathf.Min(progress, 90f);
+            return _fitBusy || progress < 99.5f;
+        }
+
         static float LineHeight(float charSize) => charSize * 48 * 0.115f;   // TextMesh の 1 行の高さ（実測で合わせる）
 
         void UpdateUi()
@@ -110,11 +130,9 @@ namespace SRDMaps
                 sb.Append("\n探す: ").Append(_typed).Append(Input.compositionString).Append("▌  （Enter で決定・Esc でやめる）");
             else if (Time.unscaledTime < _messageUntil)
                 sb.Append('\n').Append(_message);
-            else
-            {
-                var p = LoadProgress;
-                if (p < 99.5f) sb.Append($"\n読み込み中 {p:F0}%");
-            }
+            var loading = IsLoading(out var prog);
+            if (!_typing && !(Time.unscaledTime < _messageUntil) && loading)
+                sb.Append(_fitBusy ? $"\n読み込み中 {prog:F0}%（場所の高さを測っています）" : $"\n読み込み中 {prog:F0}%");
             if (_showHelp && Time.unscaledTime < _helpUntil)
             {
                 sb.Append("\nGoogle マップの URL をコピー → ここへ移動");
@@ -128,8 +146,18 @@ namespace SRDMaps
             var lines = text.Count(c => c == '\n') + 1;
             var lh = LineHeight(HudChar);
             var top = PanelH / Mathf.Cos(PanelTilt * Mathf.Deg2Rad); // 画面の長さ（上辺の u）
-            var height = lines * lh + 0.003f;
+            var barH = loading ? 0.0022f : 0;
+            var height = lines * lh + 0.003f + (loading ? barH + 0.0015f : 0);
             PlaceBand(_topBand.transform, top - height, top + 0.002f);
+            _barBack.gameObject.SetActive(loading);
+            _barFill.gameObject.SetActive(loading);
+            if (loading)
+            {
+                float x0 = -PanelW / 2 + 0.0025f, x1 = PanelW / 2 - 0.0025f;
+                var u0 = top - height + 0.0012f;
+                PlaceRect(_barBack.transform, x0, x1, u0, u0 + barH);
+                PlaceRect(_barFill.transform, x0, Mathf.Lerp(x0, x1, Mathf.Clamp01(prog / 100f)), u0, u0 + barH);
+            }
             _hud.transform.localRotation = Quaternion.Euler(PanelTilt, 0, 0);
             _hud.transform.localPosition = OnScreen(-PanelW / 2 + 0.0025f, top - 0.0015f) - ScreenInward * 0.0002f;
         }

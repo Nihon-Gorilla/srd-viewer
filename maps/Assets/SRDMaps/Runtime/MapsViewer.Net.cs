@@ -222,6 +222,7 @@ namespace SRDMaps
             if (p.TryGetValue("help", out var hp)) { _showHelp = hp != "0"; _helpUntil = _showHelp ? Time.unscaledTime + 1e6f : 0; }
             ApplyAll();
             MarkDirty();
+            _settleAt = Time.unscaledTime + 0.3f;
         }
     }
 }

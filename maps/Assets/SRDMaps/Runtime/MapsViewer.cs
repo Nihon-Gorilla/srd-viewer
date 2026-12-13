@@ -185,23 +185,37 @@ namespace SRDMaps
         {
             if (_tiles == null && !UsePlateau) return;
             var serial = ++_sampleSerial;
+            _fitBusy = true;
+            try { await FitCore(serial); }
+            finally { if (serial == _sampleSerial) _fitBusy = false; }
+        }
+
+        bool _fitBusy;   // 場所を移って高さを測っている間（地図がまだ正しい高さにいない）
+
+        async System.Threading.Tasks.Task FitCore(int serial)
+        {
             var pts = new List<double3>();
-            var local = new List<Vector2>();
-            var h = _cfg.heading * Math.PI / 180;
+            var en = new List<Vector2>();   // 東・北 [m]
             var s = Scale;
             var coslat = Math.Cos(_cfg.lat * Math.PI / 180);
-            // 9x9 の格子と中心（塔のように細い物は中心にあることが多い）
+            // 箱を回してもかかる円の中を 13x13 の格子と中心で測る（塔のように細い物は中心にあることが多い）。
+            // 回す・傾けるだけの時は測り直さず、この点で決め直す（Settle）
+            var r = Mathf.Max(BoxRadius, PanelW / 2);
             var grid = new List<Vector2> { Vector2.zero };
-            for (var iz = 0; iz < 12; iz++)
-            for (var ix = 0; ix < 9; ix++)
-                grid.Add(new Vector2(Mathf.Lerp(-PanelW / 2, PanelW / 2, (ix + 0.5f) / 9), Mathf.Lerp(boxMin.z, boxMax.z, (iz + 0.5f) / 12)));
+            for (var iz = 0; iz < 13; iz++)
+            for (var ix = 0; ix < 13; ix++)
+            {
+                var g = new Vector2(Mathf.Lerp(-r, r, (ix + 0.5f) / 13), Mathf.Lerp(-r, r, (iz + 0.5f) / 13));
+                if (g.magnitude <= r * 1.05f) grid.Add(g);
+            }
+            var h = _cfg.heading * Math.PI / 180;
             foreach (var g in grid)
             {
-                var x = g.x; var z = g.y;
-                var east = (x * Math.Cos(h) + z * Math.Sin(h)) / s;
-                var north = (-x * Math.Sin(h) + z * Math.Cos(h)) / s;
+                // 箱の x・z（今の向き）→ 東・北
+                var east = (g.x * Math.Cos(h) + g.y * Math.Sin(h)) / s;
+                var north = (-g.x * Math.Sin(h) + g.y * Math.Cos(h)) / s;
                 pts.Add(new double3(_cfg.lon + east / (111320 * coslat), _cfg.lat + north / 111320, 0));
-                local.Add(new Vector2(x, z));
+                en.Add(new Vector2((float)east, (float)north));
             }
             double[] heights; bool[] ok; double ground;
             if (UsePlateau)
@@ -211,55 +225,85 @@ namespace SRDMaps
             }
             else
             {
-                CesiumSampleHeightResult r;
-                try { r = await _tiles.SampleHeightMostDetailed(pts.ToArray()); }
+                CesiumSampleHeightResult res;
+                try { res = await _tiles.SampleHeightMostDetailed(pts.ToArray()); }
                 catch (Exception e) { Debug.LogWarning("[Maps] 高さを測れません: " + e.Message); return; }
                 if (serial != _sampleSerial || this == null) return;
-                heights = r.longitudeLatitudeHeightPositions.Select(p => p.z).ToArray();
-                ok = r.sampleSuccess;
+                heights = res.longitudeLatitudeHeightPositions.Select(p => p.z).ToArray();
+                ok = res.sampleSuccess;
                 var got = heights.Where((v, i) => ok[i]).OrderBy(v => v).ToList();
-                if (got.Count == 0) { Debug.Log("[Maps] 高さ: 測れた点なし " + string.Join(",", r.warnings ?? new string[0])); return; }
+                if (got.Count == 0) { Debug.Log("[Maps] 高さ: 測れた点なし " + string.Join(",", res.warnings ?? new string[0])); return; }
                 // 地面は低い方から 2 割の高さ（建物の屋上を地面と取り違えない）
                 ground = got[(int)(got.Count * 0.2)];
             }
-            var hs = heights.Where((v, i) => ok[i]).OrderBy(v => v).ToList();
-            if (hs.Count == 0) return;
-            var top = hs[hs.Count - 1];
+            _samples.Clear();
+            for (var i = 0; i < heights.Length; i++)
+                if (ok[i]) _samples.Add(new Vector3(en[i].x, (float)(heights[i] - ground), en[i].y));
+            _sampleLat = _cfg.lat; _sampleLon = _cfg.lon;
+            if (_samples.Count == 0) return;
             _targetH = ground;
             if (_cfg.autoHeight)
             {
-                // 実寸での高低差 [m in box]。手前への出方は下で実際に測って押す・縮めるので、ここは起伏が 3 倍（6cm）を越える時だけ縮める
-                var range = (top - ground) * Scale;
+                // 実寸での高低差 [m in box]。手前への出方は Settle で実際に測って押す・縮めるので、ここは起伏が 3 倍（6cm）を越える時だけ縮める
+                var range = _samples.Max(p => p.y) * Scale;
                 var maxRelief = _cfg.popLimit * 3;
-                _cfg.exaggeration = range > maxRelief ? (float)(maxRelief / range) : 1f;
-                _cfg.exaggeration = Mathf.Max(0.05f, _cfg.exaggeration);
+                _cfg.exaggeration = Mathf.Max(0.05f, range > maxRelief ? (float)(maxRelief / range) : 1f);
             }
-            ApplyAll();
-            // 画面からの奥行き（手前がマイナス）: 測った点の高さをそのまま箱の中に置いて求める
+            Settle(true);
+            Debug.Log($"[Maps] 高さ: 地面 {ground:F1}m 最高 {ground + _samples.Max(p => p.y):F1}m（{_samples.Count}/{pts.Count} 点）倍率 {_cfg.exaggeration:F2} 奥へ押す {_push * 100:F1}cm 奥行き {_depthRange.x * 100:F1}〜{_depthRange.y * 100:F1}cm");
+        }
+
+        readonly List<Vector3> _samples = new List<Vector3>();   // 最後に測った点: x 東, y 地面からの高さ, z 北 [m]
+        double _sampleLat, _sampleLon;
+
+        /// <summary>
+        /// 測ってある点から、画面の窓から見える所の奥行きを出し、手前へ出すぎるなら地図を奥へ押す・高さを縮める。
+        /// 通信も Cesium も使わないので、回す・傾けるたびに呼んでよい。
+        /// </summary>
+        void Settle(bool fromFit = false)
+        {
+            if (_samples.Count == 0) return;
+            var h = _cfg.heading * Math.PI / 180;
+            var s = (float)Scale;
+            var coslat = Math.Cos(_cfg.lat * Math.PI / 180);
+            // 測った時の中心と今の中心のずれ [m]
+            var dE = (float)((_cfg.lon - _sampleLon) * 111320 * coslat);
+            var dN = (float)((_cfg.lat - _sampleLat) * 111320);
+            var local = new Vector2[_samples.Count];
+            for (var i = 0; i < _samples.Count; i++)
+            {
+                var e = _samples[i].x - dE; var n = _samples[i].z - dN;
+                // 東・北 → 箱の x・z（Fit の逆）
+                local[i] = new Vector2((float)(e * Math.Cos(h) - n * Math.Sin(h)) * s, (float)(e * Math.Sin(h) + n * Math.Cos(h)) * s);
+            }
             Vector2 Range(float ex)
             {
-                float n = float.MaxValue, f = float.MinValue;
-                for (var i = 0; i < heights.Length; i++)
+                float nr = float.MaxValue, fr = float.MinValue;
+                for (var i = 0; i < local.Length; i++)
                 {
-                    if (!ok[i]) continue;
-                    var y = (float)((heights[i] - ground) * Scale * ex);
-                    var pl = new Vector3(local[i].x, y, local[i].y);
+                    var pl = new Vector3(local[i].x, _samples[i].y * s * ex, local[i].y);
                     if (!SeenThroughScreen(pl)) continue;   // 画面の窓から見えない所は数えない
                     var d = DepthFromScreen(pl);
-                    n = Mathf.Min(n, d); f = Mathf.Max(f, d);
+                    nr = Mathf.Min(nr, d); fr = Mathf.Max(fr, d);
                 }
-                return new Vector2(n, f);
+                return new Vector2(nr, fr);
             }
-            // 地面そのものが手前へ出すぎる（手前へ下る山の斜面など）時は、地図を奥へ押す（最大 3cm）
+            if (_cfg.autoHeight && !fromFit)
+            {
+                var range = _samples.Max(p => p.y) * s;
+                var maxRelief = _cfg.popLimit * 3;
+                _cfg.exaggeration = Mathf.Max(0.05f, range > maxRelief ? maxRelief / range : 1f);
+            }
+            // 地面そのものが手前へ出すぎる（手前へ下る山の斜面など）時は、まず地図を奥へ押す（最大 3cm。火口の深さなどを残す）
             _push = 0;
             ApplyAll();
-            var near0 = Range(_cfg.exaggeration).x;   // 起伏を縮めるより先に、まず奥へ押す（火口の深さなどを残す）
+            var near0 = Range(_cfg.exaggeration).x;
             if (near0 < -_cfg.popLimit && near0 < float.MaxValue)
             {
                 _push = Mathf.Min(0.03f, -_cfg.popLimit - near0);
                 ApplyAll();
             }
-            // 傾きによっては高い所が手前へ出すぎるので、手前が popLimit を越えない所まで高さを縮める
+            // それでも出すぎるなら、手前が popLimit を越えない所まで高さを縮める
             if (_cfg.autoHeight && Range(_cfg.exaggeration).x < -_cfg.popLimit)
             {
                 float lo = 0.05f, hi = _cfg.exaggeration;
@@ -269,8 +313,6 @@ namespace SRDMaps
             }
             _depthRange = Range(_cfg.exaggeration);
             if (_depthRange.x == float.MaxValue) _depthRange = new Vector2(float.NaN, float.NaN);
-            var near = _depthRange.x; var far = _depthRange.y;
-            Debug.Log($"[Maps] 高さ: 地面 {ground:F1}m 最高 {top:F1}m（{hs.Count}/{pts.Count} 点）倍率 {_cfg.exaggeration:F2} 奥へ押す {_push * 100:F1}cm 奥行き {near * 100:F1}〜{far * 100:F1}cm");
         }
 
         Vector2 _depthRange = new Vector2(float.NaN, float.NaN);
@@ -446,10 +488,12 @@ namespace SRDMaps
         }
 
         float _fitAt = -1;
+        float _settleAt = -1;   // 回す・傾けた後、止まってから奥行きを決め直す（測り直さない）
 
         void LateUpdate()
         {
             if (_fitAt > 0 && Time.unscaledTime >= _fitAt) { _fitAt = -1; Fit(); }
+            if (_settleAt > 0 && Time.unscaledTime >= _settleAt) { _settleAt = -1; Settle(); }
         }
 
         public string StateJson()
