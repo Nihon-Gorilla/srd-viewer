@@ -1,3 +1,4 @@
+using UniVRM10;
 using UnityEngine;
 
 namespace SRDViewer
@@ -7,6 +8,7 @@ namespace SRDViewer
     /// 画面の横の外から床を歩いてきてリコの足元の横で止まり、こちらを向いて話し、話し終えたら帰る。
     ///   shape "tako"  … まるい頭と 6 本の足のたこ（Claude）
     ///   shape "slime" … しずく形の体に小さな角のスライム（muse）
+    ///   model（.vrm のパス）… その VRM を背の高さ height に縮めて使う（腕を下ろし、声で口「あ」、まばたき）。読めなければ shape
     /// 座標は RikoStage と同じ（PortraitSRDisplayManager の中、m）: 画面の下辺が y=0,z=0、床は y=0 で奥が +z。
     /// 背は約 2.2cm。立つ所は画面の下辺から約 1cm 奥で、頭のてっぺんも画面の面のすぐ奥（手前に飛び出さない）。
     /// </summary>
@@ -28,15 +30,78 @@ namespace SRDViewer
         float _hopT = -10f, _blinkT, _walkPhase;
         int _side;
 
-        public void Build(Color color, string shape, int side, float feetZ)
+        Vrm10Instance _vrm;
+
+        public void Build(Color color, string shape, int side, float feetZ, string model = null, float height = 0.024f)
         {
             _side = side >= 0 ? 1 : -1;
             // リコ（x=0, z=feetZ）の横。右から来る子は少し手前、左から来る子は左手前の本（z 0.6〜1.7cm、高さ 1.1cm）に隠れないよう
-            // 奥（3.2cm。見る人は上から見るので、奥ほど画面の上に出て本より上に見える。12/13 の書き出しで本に隠れていた）
-            _home = _side > 0 ? new Vector3(0.019f, 0, Mathf.Clamp(feetZ - 0.004f, 0.009f, 0.02f)) : new Vector3(-0.017f, 0, 0.032f);
+            // 少し奥（2.4cm）。見る人は上から見るので、奥ほど画面の上に出て本より上に見える（1.3cm 奥では本に隠れた）。
+            // 3.2cm 奥では、細かい模様の VRM が二重に見えた（12/13 の書き出し。明暗差の大きい物は ±2cm あたりから二重）
+            _home = _side > 0 ? new Vector3(0.019f, 0, Mathf.Clamp(feetZ - 0.004f, 0.009f, 0.02f)) : new Vector3(-0.018f, 0, 0.024f);
             _off = new Vector3((PanelW / 2 + 0.015f) * _side, 0, _home.z);
             transform.localPosition = _off;
 
+            _body = new GameObject("Body").transform;
+            _body.SetParent(transform, false);
+            _legs = new Transform[0];
+            _look = new GameObject("AgentLookPoint_" + name).transform;
+            _look.SetParent(transform.parent, false);
+            if (!string.IsNullOrEmpty(model) && System.IO.File.Exists(model))
+            {
+                _head = new GameObject("Head").transform;   // 読み込むまでの仮
+                _head.SetParent(_body, false);
+                _head.localPosition = new Vector3(0, height * 0.85f, 0);
+                LoadVrm(model, height, color, shape);
+                gameObject.SetActive(false);
+                return;
+            }
+            BuildShape(color, shape);
+            gameObject.SetActive(false);
+        }
+
+        async void LoadVrm(string path, float height, Color color, string shape)
+        {
+            try
+            {
+                _vrm = await Vrm10.LoadPathAsync(path, canLoadVrm0X: true);
+            }
+            catch (System.Exception e) { Debug.LogWarning($"[AgentMini] VRM を読めない（{path}）: {e.Message}。自作の形にする"); }
+            if (this == null) { if (_vrm != null) Destroy(_vrm.gameObject); return; }
+            if (_vrm == null) { BuildShape(color, shape); return; }
+            // 読まれた直後（シーンの原点に立って +Z を向き、まだ表示されている）のうちに腕を下ろして大きさを測る。
+            // こちらの下に入れると、隠している間は Renderer.bounds が 0 になる
+            var t = _vrm.transform;
+            var anim = _vrm.GetComponent<Animator>();
+            // T ポーズの腕を下ろす（腕の向きをそのまま下へ回す。軸の符号に頼らない）
+            foreach (var (up, lo) in new[] { (HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm), (HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm) })
+            {
+                var a = anim != null ? anim.GetBoneTransform(up) : null;
+                var b = anim != null ? anim.GetBoneTransform(lo) : null;
+                if (a == null || b == null) continue;
+                var d = (b.position - a.position).normalized;
+                var goal = Vector3.Slerp(d, Vector3.down, 0.82f);
+                a.rotation = Quaternion.FromToRotation(d, goal) * a.rotation;
+            }
+            var rs = _vrm.GetComponentsInChildren<Renderer>();
+            float h = 1f, minY = 0f;
+            if (rs.Length > 0)
+            {
+                var wb = rs[0].bounds; foreach (var r in rs) wb.Encapsulate(r.bounds);
+                h = Mathf.Max(1e-3f, wb.size.y); minY = wb.min.y - t.position.y;
+            }
+            var k = height / h;
+            t.SetParent(_body, false);
+            t.localScale = Vector3.one * k;
+            t.localRotation = Quaternion.Euler(0, 180, 0);   // VRM は +Z を向いて読まれる。こちらの前は -Z（見る人）
+            t.localPosition = new Vector3(0, -minY * k, 0);   // 足を床に
+            var head = anim != null ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
+            if (head != null) { Destroy(_head.gameObject); _head = head; }
+            foreach (var r in rs) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+        }
+
+        void BuildShape(Color color, string shape)
+        {
             var baseMat = FindLit();
             Material M(Color c, float smooth = 0.35f)
             {
@@ -52,9 +117,6 @@ namespace SRDViewer
             var black = M(new Color(0.06f, 0.05f, 0.07f), 0.8f);
             var cheek = M(Color.Lerp(color, new Color(1f, 0.55f, 0.65f), 0.6f), 0.2f);
             var mouthM = M(new Color(0.35f, 0.08f, 0.1f), 0.3f);
-
-            _body = new GameObject("Body").transform;
-            _body.SetParent(transform, false);
             if (shape == "slime")
             {
                 // しずく形: 下がふくらんだ体、先のとがった頭、小さな角 2 本
@@ -62,7 +124,6 @@ namespace SRDViewer
                 Prim(PrimitiveType.Sphere, _head, new Vector3(0, 0.42f, 0.02f), new Vector3(0.45f, 0.55f, 0.45f), skin);
                 Prim(PrimitiveType.Capsule, _head, new Vector3(-0.22f, 0.6f, 0.05f), new Vector3(0.09f, 0.16f, 0.09f), dark).localRotation = Quaternion.Euler(0, 0, 25);
                 Prim(PrimitiveType.Capsule, _head, new Vector3(0.22f, 0.6f, 0.05f), new Vector3(0.09f, 0.16f, 0.09f), dark).localRotation = Quaternion.Euler(0, 0, -25);
-                _legs = new Transform[0];
                 Face(_head, white, black, cheek, mouthM, 0.06f);
             }
             else
@@ -86,9 +147,6 @@ namespace SRDViewer
                 }
                 Face(_head, white, black, cheek, mouthM, 0f);
             }
-            _look = new GameObject("AgentLookPoint_" + name).transform;
-            _look.SetParent(transform.parent, false);
-            gameObject.SetActive(false);
         }
 
         void Face(Transform head, Material white, Material black, Material cheek, Material mouthM, float dy)
@@ -180,6 +238,14 @@ namespace SRDViewer
             // 首は横へ約 20°、上へ約 22°（見る人を見る時は上限の 25°）
             if (_look != null) _look.localPosition = new Vector3(Mathf.Sign(transform.localPosition.x) * 0.13f, 0.25f, -0.35f);
             // 口とまばたき
+            if (_vrm != null && _vrm.Runtime != null)
+            {
+                var ex = _vrm.Runtime.Expression;
+                ex.SetWeight(ExpressionKey.Aa, Mathf.Clamp01(Talk * 1.4f));
+                if (Time.time > _blinkT + 3.2f) _blinkT = Time.time + Random.Range(0f, 1.5f);
+                ex.SetWeight(ExpressionKey.Blink, Time.time > _blinkT && Time.time < _blinkT + 0.12f ? 1f : 0f);
+                return;
+            }
             if (_mouth != null) _mouth.localScale = new Vector3(0.1f + Talk * 0.04f, 0.03f + Talk * 0.11f, 0.05f);
             if (Time.time > _blinkT + 3.2f) _blinkT = Time.time + Random.Range(0f, 1.5f);
             var blink = Time.time > _blinkT && Time.time < _blinkT + 0.12f ? 0.15f : 1f;

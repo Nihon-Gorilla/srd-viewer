@@ -218,7 +218,7 @@ def agent_event(ev):
         if r and r.get("status") == "answered" and r.get("index") in (0, 1):
             d = {"behavior": "allow"} if r["index"] == 0 else \
                 {"behavior": "deny", "message": "ユーザーが ELF-MN1 で声で断りました（「" + (r.get("heard") or "いいえ") + "」）"}
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": d}}, ensure_ascii=False))
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": d}}))   # ASCII で（標準出力の文字コードに左右されない）
     elif name == "Notification":
         if ev.get("notification_type") == "idle_prompt":
             notify("claude", f"{where(ev)}で、返事を待ってるよ。")
@@ -236,7 +236,7 @@ def agent_event(ev):
 
 def main():
     try:
-        ev = json.loads(sys.stdin.read() or "{}")
+        ev = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")   # Windows の既定（cp932）で読むと日本語が化ける
         if agent_mode():
             agent_event(ev)
             sys.exit(0)

@@ -359,6 +359,7 @@ namespace SRDViewer
                 case "_panel": OnPanel(m); break;
                 case "_agent_answer": OnAgentAnswerMsg(m); break;
                 case "_agent_cancel": OnAgentCancelMsg(m); break;
+                case "_agent_profile": OnProfileChanged(Str(m, "id")); break;
                 case "_open": Debug.Log($"[RikoLink] 本体につながった（{url}）"); _ = AskCast(); break;
                 case "cast": OnCast(m); break;
                 case "srd": OnSrd(m); break;

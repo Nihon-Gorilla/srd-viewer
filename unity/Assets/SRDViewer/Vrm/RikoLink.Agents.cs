@@ -47,6 +47,8 @@ namespace SRDViewer
             public int speaker = 3;          // VOICEVOX の話者（スタイル）id
             public float speed = 1.1f, pitch = 0.03f;
             public string side = "right";    // 出てくる側
+            public string model = "";        // 姿を VRM にする時のファイル（.vrm の絶対パス）。空なら shape の自作の形
+            public float height = 0.024f;    // VRM の時の背の高さ（m、0.012〜0.035。高いと頭が画面より手前に出て二重に見える）
         }
 
         [Serializable] class AgentProfiles { public AgentProfile[] agents; }
@@ -183,6 +185,17 @@ namespace SRDViewer
                 });
                 return true;
             }
+            if (path == "/api/agent/voices" && req.HttpMethod == "GET")
+            {
+                Task.Run(async () =>
+                {
+                    string js;
+                    try { js = await Voices(); }
+                    catch (Exception e) { js = "{\"error\":\"" + Esc(e.GetBaseException().Message) + "\"}"; }
+                    try { AvatarServer.Reply(ctx, js.StartsWith("{\"error") ? 502 : 200, js); } catch (Exception) { }
+                });
+                return true;
+            }
             if (req.HttpMethod != "POST") { AvatarServer.Reply(ctx, 405, "{\"error\":\"POST で\"}"); return true; }
             string body;
             using (var r = new StreamReader(req.InputStream, Encoding.UTF8)) body = r.ReadToEnd().Trim();
@@ -202,6 +215,9 @@ namespace SRDViewer
                     _inbox.Enqueue("{\"t\":\"_agent_answer\",\"id\":\"" + Esc(q.id ?? "") + "\",\"index\":" + q.index + ",\"text\":\"" + Esc(q.text ?? "") + "\"}");
                     AvatarServer.Reply(ctx, 200, "{\"ok\":true}");
                     return true;
+                case "/api/agent/profile":
+                    SetProfile(ctx, body);
+                    return true;
                 case "/api/agent/cancel":
                     _inbox.Enqueue("{\"t\":\"_agent_cancel\",\"id\":\"" + Esc(q.id ?? "") + "\"}");
                     AvatarServer.Reply(ctx, 200, "{\"ok\":true}");
@@ -209,6 +225,63 @@ namespace SRDViewer
             }
             AvatarServer.Reply(ctx, 404, "{\"error\":\"notify / answer / cancel / notes/ID\"}");
             return true;
+        }
+
+        static readonly string[] Shapes = { "tako", "slime" };
+
+        /// <summary>POST /api/agent/profile {"id":"muse", 変える項目だけ}。無い項目はそのまま。agents.json に保存する。</summary>
+        void SetProfile(HttpListenerContext ctx, string body)
+        {
+            var id = Str(body, "id").Trim().ToLowerInvariant();
+            if (id.Length == 0 || !Regex.IsMatch(id, "^[a-z0-9_-]{1,32}$")) { AvatarServer.Reply(ctx, 400, "{\"error\":\"id（英数字）が要る\"}"); return; }
+            AgentProfile p;
+            lock (_noteLock)
+            {
+                var cur = Array.Find(_profiles, x => x.id == id) ?? Profile(id);
+                p = JsonUtility.FromJson<AgentProfile>(JsonUtility.ToJson(cur));
+            }
+            try { JsonUtility.FromJsonOverwrite(body, p); }
+            catch (Exception) { AvatarServer.Reply(ctx, 400, "{\"error\":\"JSON が読めない\"}"); return; }
+            p.id = id;
+            string err = null;
+            if (string.IsNullOrWhiteSpace(p.name)) p.name = id;
+            if (!ColorUtility.TryParseHtmlString(p.color, out _)) err = "color は #RRGGBB";
+            else if (Array.IndexOf(Shapes, p.shape) < 0) err = "shape は " + string.Join(" / ", Shapes);
+            else if (p.side != "left" && p.side != "right") err = "side は left / right";
+            else if (!string.IsNullOrEmpty(p.model) && (!p.model.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase) || !File.Exists(p.model))) err = "model は X3 にある .vrm ファイルの絶対パス（空で自作の形に戻る）";
+            if (err != null) { AvatarServer.Reply(ctx, 400, "{\"error\":\"" + Esc(err) + "\"}"); return; }
+            p.speed = Mathf.Clamp(p.speed, 0.5f, 2f);
+            p.pitch = Mathf.Clamp(p.pitch, -0.15f, 0.15f);
+            p.height = Mathf.Clamp(p.height, 0.012f, 0.035f);
+            lock (_noteLock)
+            {
+                var list = new List<AgentProfile>(_profiles);
+                list.RemoveAll(x => x.id == id);
+                list.Add(p);
+                _profiles = list.ToArray();
+                try { File.WriteAllText(ProfilesPath, JsonUtility.ToJson(new AgentProfiles { agents = _profiles }, true)); }
+                catch (Exception e) { Debug.LogWarning("[Agents] agents.json に書けない: " + e.Message); }
+            }
+            _inbox.Enqueue("{\"t\":\"_agent_profile\",\"id\":\"" + id + "\"}");
+            Debug.Log("[Agents] 姿・声を変えた: " + JsonUtility.ToJson(p));
+            AvatarServer.Reply(ctx, 200, JsonUtility.ToJson(p));
+        }
+
+        /// <summary>VOICEVOX の声（スタイル）の一覧 [{"id":3,"name":"ずんだもん（ノーマル）"},…]。</summary>
+        async Task<string> Voices()
+        {
+            if (!await VvUp()) return "{\"error\":\"VOICEVOX が動いていない\"}";
+            var js = await VvHttp.GetStringAsync(_vvUrl + "/speakers");
+            var sb = new StringBuilder("[");
+            var first = true;
+            // [{"name":"四国めたん",...,"styles":[{"name":"ノーマル","id":2,...},...]},...]
+            foreach (Match sp in Regex.Matches(js, "\"name\"\\s*:\\s*\"([^\"]*)\"\\s*,\\s*\"speaker_uuid\"[^\\[]*\"styles\"\\s*:\\s*\\[(.*?)\\]\\s*,\\s*\"version\""))
+                foreach (Match st in Regex.Matches(sp.Groups[2].Value, "\\{[^{}]*\\}"))
+                {
+                    if (!first) sb.Append(','); first = false;
+                    sb.Append("{\"id\":").Append(Int(st.Value, "id")).Append(",\"name\":\"").Append(Esc(sp.Groups[1].Value + "（" + Str(st.Value, "name") + "）")).Append("\"}");
+                }
+            return sb.Append(']').ToString();
         }
 
         Note Enqueue(NotifyReq q)
@@ -319,6 +392,7 @@ namespace SRDViewer
                     break;
                 case APhase.WalkOut:
                     if (!_mini.Gone) break;
+                    if (_staleMinis.Remove(_curP.id)) { Destroy(_mini.gameObject); _minis.Remove(_curP.id); }   // 歩いている間に姿が変わった
                     _cur = null; _mini = null; _aPhase = APhase.None;
                     break;
             }
@@ -353,6 +427,17 @@ namespace SRDViewer
             _lookSwapped = false;
         }
 
+        readonly HashSet<string> _staleMinis = new HashSet<string>();
+
+        /// <summary>姿・声を変えた（POST /api/agent/profile）。作り直すのは次に呼ばれた時。今出ている子は帰ってから。</summary>
+        void OnProfileChanged(string id)
+        {
+            if (!_minis.TryGetValue(id, out var m)) return;
+            if (_cur != null && _curP != null && _curP.id == id) { _staleMinis.Add(id); return; }
+            if (m != null) Destroy(m.gameObject);
+            _minis.Remove(id);
+        }
+
         AgentMini MiniFor(AgentProfile p)
         {
             if (_minis.TryGetValue(p.id, out var m) && m != null) return m;
@@ -363,7 +448,7 @@ namespace SRDViewer
             go.transform.SetParent(parent, false);
             m = go.AddComponent<AgentMini>();
             ColorUtility.TryParseHtmlString(p.color, out var c);
-            m.Build(c, p.shape, p.side == "left" ? -1 : 1, stage != null ? stage.v.feetZ : 0.017f);
+            m.Build(c, p.shape, p.side == "left" ? -1 : 1, stage != null ? stage.v.feetZ : 0.017f, p.model, p.height);
             _minis[p.id] = m;
             return m;
         }
