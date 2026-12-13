@@ -8,6 +8,7 @@ Shader "SRDMaps/ClippedTile"
     {
         _baseColorTexture ("Base Color", 2D) = "white" {}
         _baseColorFactor ("Base Color Factor", Color) = (1,1,1,1)
+        _Shade ("Shade from geometry (untextured PLATEAU buildings)", Float) = 0
         _baseColorTextureCoordinateIndex ("UV Index", Float) = 0
         _baseColorTextureRotation ("UV Rotation (sin, cos)", Vector) = (0,1,0,0)
     }
@@ -30,6 +31,7 @@ Shader "SRDMaps/ClippedTile"
             CBUFFER_START(UnityPerMaterial)
                 float4 _baseColorTexture_ST;
                 float4 _baseColorFactor;
+                float _Shade;
                 float _baseColorTextureCoordinateIndex;
                 float4 _baseColorTextureRotation;
             CBUFFER_END
@@ -82,6 +84,12 @@ Shader "SRDMaps/ClippedTile"
                     if (any(p < _SrdMapsBoxMin.xyz) || any(p > _SrdMapsBoxMax.xyz)) discard;
                 }
                 half4 col = SAMPLE_TEXTURE2D(_baseColorTexture, sampler_baseColorTexture, i.uv) * _baseColorFactor;
+                if (_Shade > 0)
+                {
+                    // 写真の無い建物: 面の向きで明るさを変えて形を見せる（光は左上手前から）
+                    float3 n = normalize(cross(ddy(i.positionWS), ddx(i.positionWS)));
+                    col.rgb *= lerp(1, 0.62 + 0.38 * abs(dot(n, normalize(float3(-0.4, 0.8, -0.45)))), _Shade);
+                }
                 float3 tint = _SrdMapsTint.w == 0 && all(_SrdMapsTint.xyz == 0) ? float3(1,1,1) : _SrdMapsTint.xyz;
                 col.rgb = col.rgb * tint + _SrdMapsTint.w;
                 return half4(col.rgb, 1);

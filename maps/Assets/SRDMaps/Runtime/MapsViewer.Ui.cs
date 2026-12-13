@@ -110,9 +110,9 @@ namespace SRDMaps
                 sb.Append("\n探す: ").Append(_typed).Append(Input.compositionString).Append("▌  （Enter で決定・Esc でやめる）");
             else if (Time.unscaledTime < _messageUntil)
                 sb.Append('\n').Append(_message);
-            else if (_tiles != null)
+            else
             {
-                var p = _tiles.ComputeLoadProgress();
+                var p = LoadProgress;
                 if (p < 99.5f) sb.Append($"\n読み込み中 {p:F0}%");
             }
             if (_showHelp && Time.unscaledTime < _helpUntil)
@@ -121,6 +121,7 @@ namespace SRDMaps
                 sb.Append("\nEnter 地名・住所で探す  ← → ↑ ↓ 移動");
                 sb.Append("\nQ/E・左ドラッグ 回す  W/S 傾き  ホイール・Z/X 寄る");
                 sb.Append("\n1/2 高さ  3/4 奥行き  5/6 コントラスト  N 北  R 戻す  H 説明");
+                sb.Append(string.IsNullOrEmpty(_cfg.Key) ? "\n地図: PLATEAU（API キーなし）" : $"\nG 地図を切り替え（いま {(UsePlateau ? "PLATEAU" : "Google")}）");
             }
             var text = Wrap(sb.ToString(), HudChar);
             if (_hud.text != text) _hud.text = text;
@@ -215,7 +216,8 @@ namespace SRDMaps
                     var ct = sbc.ToString().Trim();
                     if (ct.Length > 0 && !texts.Contains(ct)) texts.Add(ct);
                 }
-            var key = string.Join("|", texts) + "#" + string.Join(",", logoIds) + "#" + (images?.Count ?? 0);
+            if (UsePlateau) { texts = new List<string> { PlateauAttribution }; logoIds.Clear(); }
+            var key = (UsePlateau ? "P" : "G") + string.Join("|", texts) + "#" + string.Join(",", logoIds) + "#" + (images?.Count ?? 0);
             if (key == _creditKey) return;
             _creditKey = key;
             if (texts.Count > 0 || logoIds.Count > 0) Debug.Log($"[Maps] 帰属表示: {string.Join(" / ", texts)}（画像 {logoIds.Count}）");
@@ -246,11 +248,12 @@ namespace SRDMaps
             _credit.text = text;
             var lines = text.Length == 0 ? 0 : text.Count(c => c == '\n') + 1;
             var lh = LineHeight(CreditChar);
-            _brand.gameObject.SetActive(_logos.Count == 0);
-            var brandH = _logos.Count == 0 ? LineHeight(BrandChar) : 0;
+            var showBrand = _logos.Count == 0 && !UsePlateau;
+            _brand.gameObject.SetActive(showBrand);
+            var brandH = showBrand ? LineHeight(BrandChar) : 0;
             _brand.transform.localRotation = Quaternion.Euler(PanelTilt, 0, 0);
             _brand.transform.localPosition = OnScreen(x0, u0) - ScreenInward * 0.0002f;
-            var textBottom = u0 + (_logos.Count > 0 ? logoH + 0.0008f : brandH + 0.0004f);
+            var textBottom = u0 + (_logos.Count > 0 ? logoH + 0.0008f : showBrand ? brandH + 0.0004f : 0);
             _credit.transform.localRotation = Quaternion.Euler(PanelTilt, 0, 0);
             _credit.transform.localPosition = OnScreen(x0, textBottom) - ScreenInward * 0.0002f;
             PlaceBand(_bottomBand.transform, -0.002f, textBottom + lines * lh + 0.0015f);

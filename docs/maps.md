@@ -6,7 +6,27 @@ Google マップで場所を開いて URL をコピーすると、表示もそ�
 Riko.exe とは別の Unity プロジェクト（`maps/`）。SRD アプリは同時に 1 つしか動かないので、見る時は Riko.exe と入れ替える
 （止めたら 10 秒待ってから起動する）。
 
-## API キー（各自で用意する。リポジトリ・ビルドには入れない）
+## 地図は 2 種類（G キーで切り替え）
+
+| | Google Photorealistic 3D Tiles | PLATEAU ＋ 地理院タイル |
+|---|---|---|
+| キー | 要る（Google Cloud、請求先の登録が必要） | 要らない |
+| 範囲 | 世界 | 日本のうち PLATEAU のある市区町村（建物のある所は約 300）。それ以外は地面の写真と起伏だけ |
+| 見た目 | 実写の 3D（木や地面も立体） | 建物の模型（LOD2 は壁・屋根に写真）＋ 空中写真を貼った起伏のある地面 |
+| 地名検索 | Google Geocoding API | OpenStreetMap（Nominatim）→ だめなら地理院の住所検索 |
+
+`maps.json` の `"source"`（または `-maps-source`）: `auto`（キーがあれば Google、無ければ PLATEAU）/ `google` / `plateau`。
+
+PLATEAU 側の作り:
+- 建物: PLATEAU のデータカタログ（`api.plateauview.mlit.go.jp/datacatalog/plateau-datasets`）から建物の 3D Tiles を選ぶ
+  （LOD2 テクスチャ付き > LOD2 > LOD1、新しい年）。場所と箱の四隅の市区町村を地理院の逆ジオコーダーで調べて読む。
+  カタログは `ドキュメント\SRDViewer\plateau_bldg.json` に 30 日置く。写真の無い建物は灰色にして面の向きで陰を付ける
+- 地面: 地理院タイルの標高（`dem_png`、z14 まで）で網を作り、シームレス空中写真をつないだ絵を貼る。
+  標高は海抜なので地理院のジオイド高を足して楕円体高（PLATEAU・Cesium の高さ）にそろえる
+- 帰属表示（画面の下）: 「3D都市モデル: Project PLATEAU（国土交通省）CC BY 4.0 · 地面: 地理院タイル（シームレス空中写真）· 標高: 国土地理院」。
+  OpenStreetMap で見つけた時はメッセージに「検索: OpenStreetMap」と出す
+
+## Google の API キー（各自で用意する。リポジトリ・ビルドには入れない）
 
 1. [Google Cloud コンソール](https://console.cloud.google.com/) でプロジェクトを作り、請求先アカウントを設定する
 2. **Map Tiles API** を有効にする。地名・住所で探すなら **Geocoding API** も

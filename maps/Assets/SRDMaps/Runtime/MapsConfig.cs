@@ -11,6 +11,7 @@ namespace SRDMaps
     public class MapsConfig
     {
         public string apiKey = "";
+        public string source = "auto";       // auto（キーがあれば Google、無ければ PLATEAU）/ google / plateau
         public double lat = 35.681236;       // 東京駅
         public double lon = 139.767125;
         public double width = 450;           // 箱の幅に入れる範囲 [m]
@@ -46,6 +47,8 @@ namespace SRDMaps
             var a = Environment.GetCommandLineArgs();
             var i = Array.IndexOf(a, "-maps-key");
             if (i >= 0 && i + 1 < a.Length) c.keyOverride = a[i + 1].Trim();
+            var si = Array.IndexOf(a, "-maps-source");
+            if (si >= 0 && si + 1 < a.Length) c.source = a[si + 1].Trim();
             return c;
         }
 

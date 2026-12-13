@@ -67,10 +67,7 @@ namespace SRDMaps
             _cfg = MapsConfig.Load();
             BuildHierarchy();
             SetupUi();
-            if (string.IsNullOrEmpty(_cfg.Key))
-                Say("Google Maps の API キーがありません。キーをコピーすると読み込みます（docs/maps.md）", 1e6f);
-            else
-                CreateTileset();
+            CreateSource();
             ApplyAll();
             StartServer();
         }
@@ -84,7 +81,7 @@ namespace SRDMaps
             else Fit();
         }
 
-        public float LoadProgress => _tiles != null ? _tiles.ComputeLoadProgress() : 100f;
+        public float LoadProgress => UsePlateau ? PlateauProgress() : _tiles != null ? _tiles.ComputeLoadProgress() : 100f;
 
         void OnDestroy()
         {
@@ -108,9 +105,17 @@ namespace SRDMaps
             _camMgr.useSceneViewCameraInEditor = true;
         }
 
+        /// <summary>設定（source とキー）に合わせて、Google か PLATEAU のタイルを作り直す。</summary>
+        void CreateSource()
+        {
+            if (UsePlateau) CreatePlateau();
+            else if (string.IsNullOrEmpty(_cfg.Key)) { DestroyTiles(); Say("Google Maps の API キーがありません。キーをコピーすると読み込みます（docs/maps.md）", 1e6f); }
+            else CreateTileset();
+        }
+
         void CreateTileset()
         {
-            if (_tiles != null) Destroy(_tiles.gameObject);
+            DestroyTiles();
             _loadError = null;
             var t = new GameObject("Google Photorealistic 3D Tiles");
             t.transform.SetParent(_geo.transform, false);
@@ -152,7 +157,9 @@ namespace SRDMaps
             _exag.localScale = new Vector3(1, _cfg.exaggeration, 1);
             _geo.scale = Scale;
             _geo.SetOriginLongitudeLatitudeHeight(_cfg.lon, _cfg.lat, _originH);
-            if (_tiles != null && Math.Abs(_tiles.maximumScreenSpaceError - _cfg.sse) > 0.01f) _tiles.maximumScreenSpaceError = _cfg.sse;
+            foreach (var t in new[] { _tiles }.Concat(_bldg.Values))
+                if (t != null && Math.Abs(t.maximumScreenSpaceError - _cfg.sse) > 0.01f) t.maximumScreenSpaceError = _cfg.sse;
+            PlaceGround();
         }
 
         /// <summary>場所へ移る（範囲・向きは分かれば変える）。高さは地面を測ってから合わせる。</summary>
@@ -172,7 +179,7 @@ namespace SRDMaps
         /// <summary>箱の中の地面の高さを測り、原点の高さと高さの倍率を決める。</summary>
         public async void Fit()
         {
-            if (_tiles == null) return;
+            if (_tiles == null && !UsePlateau) return;
             var serial = ++_sampleSerial;
             var pts = new List<double3>();
             var local = new List<Vector2>();
@@ -192,17 +199,27 @@ namespace SRDMaps
                 pts.Add(new double3(_cfg.lon + east / (111320 * coslat), _cfg.lat + north / 111320, 0));
                 local.Add(new Vector2(x, z));
             }
-            CesiumSampleHeightResult r;
-            try { r = await _tiles.SampleHeightMostDetailed(pts.ToArray()); }
-            catch (Exception e) { Debug.LogWarning("[Maps] 高さを測れません: " + e.Message); return; }
-            if (serial != _sampleSerial || this == null) return;
-            var hs = new List<double>();
-            for (var i = 0; i < r.longitudeLatitudeHeightPositions.Length; i++)
-                if (r.sampleSuccess[i]) hs.Add(r.longitudeLatitudeHeightPositions[i].z);
-            if (hs.Count == 0) { Debug.Log("[Maps] 高さ: 測れた点なし " + string.Join(",", r.warnings ?? new string[0])); return; }
-            hs.Sort();
-            // 地面は低い方から 2 割の高さ（建物の屋上を地面と取り違えない）
-            var ground = hs[(int)(hs.Count * 0.2)];
+            double[] heights; bool[] ok; double ground;
+            if (UsePlateau)
+            {
+                (ground, heights, ok) = await PlateauHeights(pts.ToArray());
+                if (serial != _sampleSerial || this == null) return;
+            }
+            else
+            {
+                CesiumSampleHeightResult r;
+                try { r = await _tiles.SampleHeightMostDetailed(pts.ToArray()); }
+                catch (Exception e) { Debug.LogWarning("[Maps] 高さを測れません: " + e.Message); return; }
+                if (serial != _sampleSerial || this == null) return;
+                heights = r.longitudeLatitudeHeightPositions.Select(p => p.z).ToArray();
+                ok = r.sampleSuccess;
+                var got = heights.Where((v, i) => ok[i]).OrderBy(v => v).ToList();
+                if (got.Count == 0) { Debug.Log("[Maps] 高さ: 測れた点なし " + string.Join(",", r.warnings ?? new string[0])); return; }
+                // 地面は低い方から 2 割の高さ（建物の屋上を地面と取り違えない）
+                ground = got[(int)(got.Count * 0.2)];
+            }
+            var hs = heights.Where((v, i) => ok[i]).OrderBy(v => v).ToList();
+            if (hs.Count == 0) return;
             var top = hs[hs.Count - 1];
             _targetH = ground;
             if (_cfg.autoHeight)
@@ -214,10 +231,10 @@ namespace SRDMaps
             ApplyAll();
             // 画面からの奥行き（手前がマイナス）: 測った点の高さをそのまま箱の中に置いて求める
             float near = float.MaxValue, far = float.MinValue;
-            for (var i = 0; i < r.longitudeLatitudeHeightPositions.Length; i++)
+            for (var i = 0; i < heights.Length; i++)
             {
-                if (!r.sampleSuccess[i]) continue;
-                var y = (float)((r.longitudeLatitudeHeightPositions[i].z - ground) * Scale * _cfg.exaggeration);
+                if (!ok[i]) continue;
+                var y = (float)((heights[i] - ground) * Scale * _cfg.exaggeration);
                 var d = DepthFromScreen(new Vector3(local[i].x, y, local[i].y));
                 near = Mathf.Min(near, d); far = Mathf.Max(far, d);
             }
@@ -242,6 +259,7 @@ namespace SRDMaps
                 _originH += (_targetH - _originH) * Math.Min(1, Time.deltaTime * 6);
                 _geo.SetOriginLongitudeLatitudeHeight(_cfg.lon, _cfg.lat, _originH);
             }
+            PlaceGround();
             UpdateCameras();
             UpdateClip();
             HandleInput();
@@ -370,7 +388,7 @@ namespace SRDMaps
                 $"\"tilt\":{_cfg.tilt.ToString("F1", inv)},\"depth\":{_cfg.depth.ToString("F4", inv)}," +
                 $"\"exaggeration\":{_cfg.exaggeration.ToString("F3", inv)},\"nearCm\":{(float.IsNaN(_depthRange.x) ? "null" : (_depthRange.x * 100).ToString("F2", inv))},\"farCm\":{(float.IsNaN(_depthRange.y) ? "null" : (_depthRange.y * 100).ToString("F2", inv))},\"groundHeight\":{_targetH.ToString("F1", inv)}," +
                 $"\"place\":\"{Esc(_place)}\",\"hasKey\":{(string.IsNullOrEmpty(_cfg.Key) ? "false" : "true")}," +
-                $"\"loadProgress\":{(_tiles != null ? _tiles.ComputeLoadProgress() : 0).ToString("F1", inv)}," +
+                $"\"source\":\"{(UsePlateau ? "plateau" : "google")}\",\"loadProgress\":{LoadProgress.ToString("F1", inv)}," +
                 $"\"error\":\"{Esc(_loadError ?? "")}\",\"message\":\"{Esc(Time.unscaledTime < _messageUntil ? _message : "")}\"" +
                 "}";
         }

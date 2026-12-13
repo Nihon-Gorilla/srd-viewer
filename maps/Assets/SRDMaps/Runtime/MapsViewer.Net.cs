@@ -41,7 +41,8 @@ namespace SRDMaps
             }
             var name = MapsLink.LooksLikeMapsUrl(q) ? MapsLink.PlaceNameIn(q) : q;
             if (string.IsNullOrEmpty(name)) { Say("この URL からは場所が分かりません"); return; }
-            StartCoroutine(Geocode(name, width, heading));
+            if (UsePlateau || string.IsNullOrEmpty(_cfg.Key)) FreeSearch(name, width, heading);   // キー不要の検索（Google の Geocoding はキーがあって Google 表示の時だけ）
+            else StartCoroutine(Geocode(name, width, heading));
         }
 
         async Task ResolveShortLink(string url, double? width, double? heading)
@@ -217,6 +218,7 @@ namespace SRDMaps
             _cfg.width = Math.Max(30, Math.Min(60000, F("width", (float)_cfg.width)));
             _cfg.sse = Mathf.Clamp(F("sse", _cfg.sse), 2, 64);
             if (p.TryGetValue("clip", out var cl)) _cfg.clip = cl != "0";
+            if (p.TryGetValue("source", out var src) && src != _cfg.source) { _cfg.source = src; CreateSource(); Fit(); }
             if (p.TryGetValue("help", out var hp)) { _showHelp = hp != "0"; _helpUntil = _showHelp ? Time.unscaledTime + 1e6f : 0; }
             ApplyAll();
             MarkDirty();

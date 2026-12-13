@@ -54,6 +54,12 @@ namespace SRDMaps
             if (Input.GetKeyDown(KeyCode.Alpha5)) { _cfg.contrast = Mathf.Max(0.4f, _cfg.contrast - 0.05f); changed = true; Say($"コントラスト {_cfg.contrast:F2}"); }
             if (Input.GetKeyDown(KeyCode.Alpha6)) { _cfg.contrast = Mathf.Min(1f, _cfg.contrast + 0.05f); changed = true; Say($"コントラスト {_cfg.contrast:F2}"); }
             if (Input.GetKeyDown(KeyCode.B)) { _cfg.clip = !_cfg.clip; changed = true; Say(_cfg.clip ? "箱の外を消す" : "箱の外も出す（奥が二重になりやすい）"); }
+            if (Input.GetKeyDown(KeyCode.G) && !string.IsNullOrEmpty(_cfg.Key))
+            {
+                _cfg.source = UsePlateau ? "google" : "plateau";
+                MarkDirty(); CreateSource(); ApplyAll(); Fit();
+                Say(UsePlateau ? "地図: PLATEAU ＋ 地理院の空中写真" : "地図: Google Photorealistic 3D Tiles");
+            }
             if (Input.GetKeyDown(KeyCode.N)) { _cfg.heading = 0; changed = true; Say("北を奥に"); }
             if (Input.GetKeyDown(KeyCode.R))
             {
@@ -132,7 +138,7 @@ namespace SRDMaps
                 _cfg.apiKey = key; _cfg.keyOverride = null;
                 _cfg.Save();
                 Say("API キーを保存して読み込みます", 6f);
-                CreateTileset();
+                CreateSource();
                 ApplyAll();
                 Fit();
                 return;
