@@ -1,0 +1,5 @@
+{
+    "name": "SRDMaps",
+    "references": ["CesiumForUnity", "Unity.Mathematics", "SRDViewer.Calibration"],
+    "autoReferenced": true
+}

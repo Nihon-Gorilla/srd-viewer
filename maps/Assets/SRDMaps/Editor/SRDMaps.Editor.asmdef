@@ -1,0 +1,6 @@
+{
+    "name": "SRDMaps.Editor",
+    "references": ["SRDMaps", "CesiumForUnity", "SRDViewer.Calibration"],
+    "includePlatforms": ["Editor"],
+    "autoReferenced": false
+}

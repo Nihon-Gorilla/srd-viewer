@@ -31,3 +31,21 @@ unity/Assets/StreamingAssets/SRDisplayUnityPlugin.meta
 # 3DGS（非公開）は Packages に置いたジャンクションで足す（無くても開ける）
 unity/Packages/com.nihongorilla.live3d-gs
 unity/Packages/org.nesnausk.gaussian-splatting
+
+# 地図ビューア（maps/ が Unity プロジェクトのルート）
+maps/[Ll]ibrary/
+maps/[Tt]emp/
+maps/[Oo]bj/
+maps/[Bb]uilds/
+maps/[Ll]ogs/
+maps/[Uu]ser[Ss]ettings/
+maps/*.csproj
+maps/*.sln
+maps/.vs/
+# SRD Plugin と共有の調整スクリプトは tools/maps-setup.ps1 で入れる（コピーとジャンクション）
+maps/Assets/SRDisplayUnityPlugin/
+maps/Assets/SRDisplayUnityPlugin.meta
+maps/Assets/Shared/Calibration
+maps/Assets/Shared/Calibration.meta
+maps/Assets/Scenes/
+maps/Assets/Scenes.meta

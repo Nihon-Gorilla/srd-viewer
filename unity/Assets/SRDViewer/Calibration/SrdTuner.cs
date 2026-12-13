@@ -52,7 +52,11 @@ namespace SRDViewer.Calibration
         static string SavePath => Path.Combine(Application.persistentDataPath, "srd_tuning.json");
 
         int _session = -1;
-        bool _show = true, _camWin, _applied;
+        /// <summary>false にすると矢印・C・G・P・V・R・S の調整キーを使わない（地図ビューアなど、キーを自分で使うアプリ用）。</summary>
+        public static bool HotkeysEnabled = true;
+        /// <summary>起動時に左下の調整パネル（2D）を出すか。F1 で出し入れできるのは同じ。</summary>
+        public static bool ShowPanelAtStart = true;
+        bool _show = ShowPanelAtStart, _camWin, _applied;
         int _xtalk, _tilt, _xtMode, _range; bool _smooth;
         string _err = "", _status = "SRD の接続待ち";
         HeadPose _pose;
@@ -96,17 +100,19 @@ namespace SRDViewer.Calibration
             CubeZFromArgs();
             BuildDepthTest();
             DumpEyes();
-
-            if (Input.GetKeyDown(KeyCode.RightArrow)) Do(SetXtalk(_session, _xtalk + 1), "xtalk+");
-            if (Input.GetKeyDown(KeyCode.LeftArrow)) Do(SetXtalk(_session, _xtalk - 1), "xtalk-");
-            if (Input.GetKeyDown(KeyCode.UpArrow)) Do(SetTilt(_session, _tilt + 1), "tilt+");
-            if (Input.GetKeyDown(KeyCode.DownArrow)) Do(SetTilt(_session, _tilt - 1), "tilt-");
-            if (Input.GetKeyDown(KeyCode.C)) Do(SetXtMode(_session, (_xtMode + 1) % 5), "xtmode");
-            if (Input.GetKeyDown(KeyCode.G)) Do(SetRange(_session, (_range + 1) % 3), "range");
-            if (Input.GetKeyDown(KeyCode.P)) Do(SetSmooth(_session, !_smooth), "smooth");
-            if (Input.GetKeyDown(KeyCode.V)) { _camWin = !_camWin; Do(SetCamWin(_session, _camWin), "camwin"); }
-            if (Input.GetKeyDown(KeyCode.R)) Do(RestartTracking(_session), "restart");
-            if (Input.GetKeyDown(KeyCode.S)) Save();
+            if (HotkeysEnabled)
+            {
+                if (Input.GetKeyDown(KeyCode.RightArrow)) Do(SetXtalk(_session, _xtalk + 1), "xtalk+");
+                if (Input.GetKeyDown(KeyCode.LeftArrow)) Do(SetXtalk(_session, _xtalk - 1), "xtalk-");
+                if (Input.GetKeyDown(KeyCode.UpArrow)) Do(SetTilt(_session, _tilt + 1), "tilt+");
+                if (Input.GetKeyDown(KeyCode.DownArrow)) Do(SetTilt(_session, _tilt - 1), "tilt-");
+                if (Input.GetKeyDown(KeyCode.C)) Do(SetXtMode(_session, (_xtMode + 1) % 5), "xtmode");
+                if (Input.GetKeyDown(KeyCode.G)) Do(SetRange(_session, (_range + 1) % 3), "range");
+                if (Input.GetKeyDown(KeyCode.P)) Do(SetSmooth(_session, !_smooth), "smooth");
+                if (Input.GetKeyDown(KeyCode.V)) { _camWin = !_camWin; Do(SetCamWin(_session, _camWin), "camwin"); }
+                if (Input.GetKeyDown(KeyCode.R)) Do(RestartTracking(_session), "restart");
+                if (Input.GetKeyDown(KeyCode.S)) Save();
+            }
 
             if (Time.unscaledTime >= _nextRead || Input.anyKeyDown)
             {

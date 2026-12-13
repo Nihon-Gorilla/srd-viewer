@@ -1,0 +1,304 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using CesiumForUnity;
+using Unity.Mathematics;
+using UnityEngine;
+
+namespace SRDMaps
+{
+    /// <summary>
+    /// ELF-MN1 の箱の中に Google の Photorealistic 3D Tiles を「ジオラマ」として置く。
+    /// 置き方（SRD の Prefab の下、画面の下辺の中心が原点、画面は高さ 12.33cm・奥行き 5.75cm で 25° 奥へ倒れている）:
+    ///   pivot（画面の中心から奥へ depth、地面を tilt だけ手前へ起こす）
+    ///   └ yaw（heading の方角を画面の奥へ）
+    ///     └ exag（高さの倍率）
+    ///       └ CesiumGeoreference（scale = 箱の幅 / 範囲[m]、原点 = その場所の地面）
+    ///         └ Cesium3DTileset（https://tile.googleapis.com/v1/3dtiles/root.json?key=…）
+    /// タイルは SRDMaps/ClippedTile で描き、pivot の箱の外を捨てる。
+    /// </summary>
+    public partial class MapsViewer : MonoBehaviour
+    {
+        public Material tileMaterial;      // SRDMaps/ClippedTile
+        public Material uiMaterial;        // URP/Unlit（帯の色）
+        public Material logoMaterial;      // URP/Unlit 半透明（帰属表示の画像）
+
+        // ELF-MN1 の画面（SRD の Prefab の座標、メートル）
+        public const float PanelH = 0.1233f, PanelD = 0.0575f, PanelW = 0.068f;
+        public static readonly float PanelTilt = Mathf.Atan2(PanelD, PanelH) * Mathf.Rad2Deg; // 25°
+        public static Vector3 ScreenCenter => new Vector3(0, PanelH / 2, PanelD / 2);
+        /// <summary>画面の奥向き（画面に垂直）</summary>
+        public static Vector3 ScreenInward => new Vector3(0, -Mathf.Sin(PanelTilt * Mathf.Deg2Rad), Mathf.Cos(PanelTilt * Mathf.Deg2Rad));
+        /// <summary>画面の上向き（画面に沿って）</summary>
+        public static Vector3 ScreenUp => new Vector3(0, Mathf.Cos(PanelTilt * Mathf.Deg2Rad), Mathf.Sin(PanelTilt * Mathf.Deg2Rad));
+        /// <summary>画面の上の u [m]（下辺から画面に沿って）・横 x の点</summary>
+        public static Vector3 OnScreen(float x, float u) => new Vector3(x, 0, 0) + ScreenUp * u;
+
+        // 箱（pivot の座標。地面が y=0、奥が +z）
+        public Vector3 boxMin = new Vector3(-PanelW / 2, -0.03f, -0.075f);
+        public Vector3 boxMax = new Vector3(PanelW / 2, 0.12f, 0.08f);
+
+        MapsConfig _cfg;
+        Transform _pivot, _yaw, _exag;
+        CesiumGeoreference _geo;
+        Cesium3DTileset _tiles;
+        CesiumCameraManager _camMgr;
+        double _originH = 40;      // 原点の高さ（楕円体高）[m]
+        double _targetH = 40;
+        int _sampleSerial;
+        string _status = "";
+        string _place = "";
+        float _messageUntil;
+        string _message = "";
+        bool _dirtySave;
+        float _saveAt;
+        string _loadError;
+
+        public MapsConfig Config => _cfg;
+        public string Place => _place;
+
+        void Awake()
+        {
+            Application.targetFrameRate = 60;
+            _cfg = MapsConfig.Load();
+            BuildHierarchy();
+            SetupUi();
+            if (string.IsNullOrEmpty(_cfg.Key))
+                Say("Google Maps の API キーがありません。キーをコピーすると読み込みます（docs/maps.md）", 1e6f);
+            else
+                CreateTileset();
+            ApplyAll();
+            StartServer();
+        }
+
+        void Start()
+        {
+            var v = MapsBoot.Arg("-maps-view");
+            if (v != null) SetView(ParseQuery(v));
+            var g = MapsBoot.Arg("-maps-goto");
+            if (g != null) Request(g);
+            else Fit();
+        }
+
+        public float LoadProgress => _tiles != null ? _tiles.ComputeLoadProgress() : 100f;
+
+        void OnDestroy()
+        {
+            StopServer();
+            if (_dirtySave) _cfg.Save();
+        }
+
+        void BuildHierarchy()
+        {
+            _pivot = new GameObject("MapPivot").transform;
+            _pivot.SetParent(transform, false);
+            _yaw = new GameObject("Heading").transform;
+            _yaw.SetParent(_pivot, false);
+            _exag = new GameObject("HeightScale").transform;
+            _exag.SetParent(_yaw, false);
+            var g = new GameObject("CesiumGeoreference");
+            g.transform.SetParent(_exag, false);
+            _geo = g.AddComponent<CesiumGeoreference>();
+            _camMgr = g.AddComponent<CesiumCameraManager>();
+            _camMgr.useMainCamera = false;
+            _camMgr.useSceneViewCameraInEditor = true;
+        }
+
+        void CreateTileset()
+        {
+            if (_tiles != null) Destroy(_tiles.gameObject);
+            _loadError = null;
+            var t = new GameObject("Google Photorealistic 3D Tiles");
+            t.transform.SetParent(_geo.transform, false);
+            t.SetActive(false);
+            _tiles = t.AddComponent<Cesium3DTileset>();
+            _tiles.tilesetSource = CesiumDataSource.FromUrl;
+            _tiles.url = "https://tile.googleapis.com/v1/3dtiles/root.json?key=" + Uri.EscapeDataString(_cfg.Key);
+            _tiles.showCreditsOnScreen = true;      // Google の帰属表示（MapsCredits が画面の面に描く）
+            _tiles.opaqueMaterial = tileMaterial;
+            _tiles.maximumScreenSpaceError = _cfg.sse;
+            _tiles.createPhysicsMeshes = false;
+            _tiles.maximumCachedBytes = 512L * 1024 * 1024;
+            t.SetActive(true);
+            Cesium3DTileset.OnCesium3DTilesetLoadFailure -= OnLoadFailure;
+            Cesium3DTileset.OnCesium3DTilesetLoadFailure += OnLoadFailure;
+            Debug.Log("[Maps] Google 3D Tiles を読み込み開始");
+        }
+
+        void OnLoadFailure(Cesium3DTilesetLoadFailureDetails d)
+        {
+            _loadError = d.httpStatusCode != 0 ? $"HTTP {d.httpStatusCode}" : "";
+            var hint = d.httpStatusCode == 403 || d.httpStatusCode == 400
+                ? "API キーが使えません（Map Tiles API が有効か、請求先が設定されているか確認）"
+                : d.httpStatusCode == 429 ? "使いすぎで止められました（しばらく待つ）" : "読み込めません";
+            Say($"{hint} {_loadError}", 30f);
+            Debug.LogWarning($"[Maps] 読み込み失敗: {d.type} {d.httpStatusCode} {d.message}");
+        }
+
+        // ---- 場所と見え方 ----
+
+        double Scale => PanelW / Math.Max(10.0, _cfg.width);
+
+        /// <summary>設定の値を全部 Transform に反映する。</summary>
+        void ApplyAll()
+        {
+            _pivot.localPosition = ScreenCenter + ScreenInward * _cfg.depth;
+            _pivot.localRotation = Quaternion.Euler(-_cfg.tilt, 0, 0);
+            _yaw.localRotation = Quaternion.Euler(0, -(float)_cfg.heading, 0);
+            _exag.localScale = new Vector3(1, _cfg.exaggeration, 1);
+            _geo.scale = Scale;
+            _geo.SetOriginLongitudeLatitudeHeight(_cfg.lon, _cfg.lat, _originH);
+            if (_tiles != null && Math.Abs(_tiles.maximumScreenSpaceError - _cfg.sse) > 0.01f) _tiles.maximumScreenSpaceError = _cfg.sse;
+        }
+
+        /// <summary>場所へ移る（範囲・向きは分かれば変える）。高さは地面を測ってから合わせる。</summary>
+        public void GoTo(MapsTarget t, string label = null)
+        {
+            _cfg.lat = t.lat; _cfg.lon = t.lon;
+            if (t.widthMeters.HasValue) _cfg.width = Math.Max(30, Math.Min(60000, t.widthMeters.Value));
+            if (t.heading.HasValue) _cfg.heading = t.heading.Value;
+            _place = label ?? t.label ?? "";
+            ApplyAll();
+            MarkDirty();
+            Say($"→ {(_place.Length > 0 ? _place + " " : "")}{t}", 6f);
+            Debug.Log($"[Maps] 移動: {_place} {t}");
+            Fit();
+        }
+
+        /// <summary>箱の中の地面の高さを測り、原点の高さと高さの倍率を決める。</summary>
+        public async void Fit()
+        {
+            if (_tiles == null) return;
+            var serial = ++_sampleSerial;
+            var pts = new List<double3>();
+            var h = _cfg.heading * Math.PI / 180;
+            var s = Scale;
+            var coslat = Math.Cos(_cfg.lat * Math.PI / 180);
+            for (var iz = 0; iz < 5; iz++)
+            for (var ix = 0; ix < 5; ix++)
+            {
+                var x = Mathf.Lerp(boxMin.x, boxMax.x, 0.1f + 0.2f * ix);
+                var z = Mathf.Lerp(boxMin.z, boxMax.z, 0.1f + 0.2f * iz);
+                var east = (x * Math.Cos(h) + z * Math.Sin(h)) / s;
+                var north = (-x * Math.Sin(h) + z * Math.Cos(h)) / s;
+                pts.Add(new double3(_cfg.lon + east / (111320 * coslat), _cfg.lat + north / 111320, 0));
+            }
+            CesiumSampleHeightResult r;
+            try { r = await _tiles.SampleHeightMostDetailed(pts.ToArray()); }
+            catch (Exception e) { Debug.LogWarning("[Maps] 高さを測れません: " + e.Message); return; }
+            if (serial != _sampleSerial || this == null) return;
+            var hs = new List<double>();
+            for (var i = 0; i < r.longitudeLatitudeHeightPositions.Length; i++)
+                if (r.sampleSuccess[i]) hs.Add(r.longitudeLatitudeHeightPositions[i].z);
+            if (hs.Count == 0) { Debug.Log("[Maps] 高さ: 測れた点なし " + string.Join(",", r.warnings ?? new string[0])); return; }
+            hs.Sort();
+            // 地面は低い方から 2 割の高さ（建物の屋上を地面と取り違えない）
+            var ground = hs[(int)(hs.Count * 0.2)];
+            var top = hs[hs.Count - 1];
+            _targetH = ground;
+            if (_cfg.autoHeight)
+            {
+                var range = (top - ground) * Scale;   // 実寸での高低差 [m in box]
+                _cfg.exaggeration = range > _cfg.popLimit ? (float)(_cfg.popLimit / range) : 1f;
+                _cfg.exaggeration = Mathf.Max(0.05f, _cfg.exaggeration);
+            }
+            Debug.Log($"[Maps] 高さ: 地面 {ground:F1}m 最高 {top:F1}m（{hs.Count}/{pts.Count} 点）倍率 {_cfg.exaggeration:F2}");
+            ApplyAll();
+        }
+
+        void Update()
+        {
+            // 原点の高さはなめらかに合わせる（急に変えると地面が跳ぶ）
+            if (Math.Abs(_targetH - _originH) > 0.01)
+            {
+                _originH += (_targetH - _originH) * Math.Min(1, Time.deltaTime * 6);
+                _geo.SetOriginLongitudeLatitudeHeight(_cfg.lon, _cfg.lat, _originH);
+            }
+            UpdateCameras();
+            UpdateClip();
+            HandleInput();
+            PumpServer();
+            UpdateUi();
+            if (_dirtySave && Time.unscaledTime >= _saveAt) { _dirtySave = false; _cfg.Save(); }
+        }
+
+        float _nextCamScan;
+        readonly List<Camera> _cams = new List<Camera>();
+
+        /// <summary>Cesium にタイルを選ばせるカメラ = SRD の目のカメラ（実行中に Plugin が作る）。</summary>
+        void UpdateCameras()
+        {
+            if (Time.unscaledTime < _nextCamScan) return;
+            _nextCamScan = Time.unscaledTime + 1f;
+            var all = FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            var changed = all.Length != _camMgr.additionalCameras.Count || all.Any(c => !_camMgr.additionalCameras.Contains(c));
+            if (!changed) return;
+            _camMgr.additionalCameras.Clear();
+            _camMgr.additionalCameras.AddRange(all);
+            Debug.Log("[Maps] タイル選びのカメラ: " + string.Join(", ", all.Select(c => c.name)));
+        }
+
+        static readonly int WorldToBox = Shader.PropertyToID("_SrdMapsWorldToBox");
+        static readonly int BoxMinId = Shader.PropertyToID("_SrdMapsBoxMin");
+        static readonly int BoxMaxId = Shader.PropertyToID("_SrdMapsBoxMax");
+        static readonly int ClipOn = Shader.PropertyToID("_SrdMapsClipOn");
+        static readonly int Tint = Shader.PropertyToID("_SrdMapsTint");
+
+        void UpdateClip()
+        {
+            Shader.SetGlobalMatrix(WorldToBox, _pivot.worldToLocalMatrix);
+            Shader.SetGlobalVector(BoxMinId, boxMin);
+            Shader.SetGlobalVector(BoxMaxId, boxMax);
+            Shader.SetGlobalFloat(ClipOn, _cfg.clip ? 1 : 0);
+            var c = Mathf.Clamp01(_cfg.contrast);
+            Shader.SetGlobalVector(Tint, new Vector4(c, c, c, 0.55f * (1 - c)));
+        }
+
+        void MarkDirty() { _dirtySave = true; _saveAt = Time.unscaledTime + 2f; }
+
+        public void Say(string msg, float seconds = 5f)
+        {
+            _message = msg;
+            _messageUntil = Time.unscaledTime + seconds;
+        }
+
+        /// <summary>箱の中の点（pivot の x, z）を地図上で動かす量 [m] に直して、場所をずらす。</summary>
+        void Pan(float dx, float dz)
+        {
+            var h = _cfg.heading * Math.PI / 180;
+            var s = Scale;
+            var east = (dx * Math.Cos(h) + dz * Math.Sin(h)) / s;
+            var north = (-dx * Math.Sin(h) + dz * Math.Cos(h)) / s;
+            _cfg.lat += north / 111320;
+            _cfg.lon += east / (111320 * Math.Cos(_cfg.lat * Math.PI / 180));
+            _place = "";
+            ApplyAll();
+            MarkDirty();
+            _fitAt = Time.unscaledTime + 0.6f;
+        }
+
+        float _fitAt = -1;
+
+        void LateUpdate()
+        {
+            if (_fitAt > 0 && Time.unscaledTime >= _fitAt) { _fitAt = -1; Fit(); }
+        }
+
+        public string StateJson()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            return "{" +
+                $"\"lat\":{_cfg.lat.ToString("R", inv)},\"lon\":{_cfg.lon.ToString("R", inv)}," +
+                $"\"width\":{_cfg.width.ToString("F1", inv)},\"heading\":{_cfg.heading.ToString("F1", inv)}," +
+                $"\"tilt\":{_cfg.tilt.ToString("F1", inv)},\"depth\":{_cfg.depth.ToString("F4", inv)}," +
+                $"\"exaggeration\":{_cfg.exaggeration.ToString("F3", inv)},\"groundHeight\":{_targetH.ToString("F1", inv)}," +
+                $"\"place\":\"{Esc(_place)}\",\"hasKey\":{(string.IsNullOrEmpty(_cfg.Key) ? "false" : "true")}," +
+                $"\"loadProgress\":{(_tiles != null ? _tiles.ComputeLoadProgress() : 0).ToString("F1", inv)}," +
+                $"\"error\":\"{Esc(_loadError ?? "")}\",\"message\":\"{Esc(Time.unscaledTime < _messageUntil ? _message : "")}\"" +
+                "}";
+        }
+
+        static string Esc(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n");
+    }
+}
