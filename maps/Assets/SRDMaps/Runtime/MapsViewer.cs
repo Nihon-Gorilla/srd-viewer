@@ -61,8 +61,17 @@ namespace SRDMaps
         public MapsConfig Config => _cfg;
         public string Place => _place;
 
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void DisableProcessWindowsGhosting();
+#endif
+
         void Awake()
         {
+            // 描画は続いているのに、マウスの入力がたまると Windows が「応答なし」と見なして窓を白い偽物に差し替える。
+            // 地図は動いているので、差し替えをやめる
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            DisableProcessWindowsGhosting();
+#endif
             Application.targetFrameRate = 60;
             _cfg = MapsConfig.Load();
             BuildHierarchy();
