@@ -149,8 +149,12 @@ namespace SRDMaps
         double Scale => PanelW / Math.Max(10.0, _cfg.width);
 
         /// <summary>設定の値を全部 Transform に反映する。</summary>
+        /// <summary>これより寝かせると、平らな地面の手前の端だけで画面から 2cm 近く飛び出す（実測: 20° で 1.9cm、0° で 2.8cm）。</summary>
+        public const float MinTilt = 25f;
+
         void ApplyAll()
         {
+            _cfg.tilt = Mathf.Clamp(_cfg.tilt, MinTilt, 65);
             _pivot.localPosition = ScreenCenter + ScreenInward * _cfg.depth;
             _pivot.localRotation = Quaternion.Euler(-_cfg.tilt, 0, 0);
             _yaw.localRotation = Quaternion.Euler(0, -(float)_cfg.heading, 0);
@@ -230,15 +234,28 @@ namespace SRDMaps
             }
             ApplyAll();
             // 画面からの奥行き（手前がマイナス）: 測った点の高さをそのまま箱の中に置いて求める
-            float near = float.MaxValue, far = float.MinValue;
-            for (var i = 0; i < heights.Length; i++)
+            Vector2 Range(float ex)
             {
-                if (!ok[i]) continue;
-                var y = (float)((heights[i] - ground) * Scale * _cfg.exaggeration);
-                var d = DepthFromScreen(new Vector3(local[i].x, y, local[i].y));
-                near = Mathf.Min(near, d); far = Mathf.Max(far, d);
+                float n = float.MaxValue, f = float.MinValue;
+                for (var i = 0; i < heights.Length; i++)
+                {
+                    if (!ok[i]) continue;
+                    var y = (float)((heights[i] - ground) * Scale * ex);
+                    var d = DepthFromScreen(new Vector3(local[i].x, y, local[i].y));
+                    n = Mathf.Min(n, d); f = Mathf.Max(f, d);
+                }
+                return new Vector2(n, f);
             }
-            _depthRange = new Vector2(near, far);
+            // 傾きによっては高い所が手前へ出すぎるので、手前が popLimit を越えない所まで高さを縮める
+            if (_cfg.autoHeight && Range(_cfg.exaggeration).x < -_cfg.popLimit)
+            {
+                float lo = 0.05f, hi = _cfg.exaggeration;
+                for (var it = 0; it < 20; it++) { var mid = (lo + hi) / 2; if (Range(mid).x < -_cfg.popLimit) hi = mid; else lo = mid; }
+                _cfg.exaggeration = lo;
+                ApplyAll();
+            }
+            _depthRange = Range(_cfg.exaggeration);
+            var near = _depthRange.x; var far = _depthRange.y;
             Debug.Log($"[Maps] 高さ: 地面 {ground:F1}m 最高 {top:F1}m（{hs.Count}/{pts.Count} 点）倍率 {_cfg.exaggeration:F2} 奥行き {near * 100:F1}〜{far * 100:F1}cm");
         }
 

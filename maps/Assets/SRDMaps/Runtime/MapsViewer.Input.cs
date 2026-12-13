@@ -38,8 +38,8 @@ namespace SRDMaps
             // 回す・傾ける・寄る
             if (Input.GetKey(KeyCode.Q)) { _cfg.heading -= 60 * dt; changed = true; }
             if (Input.GetKey(KeyCode.E)) { _cfg.heading += 60 * dt; changed = true; }
-            if (Input.GetKey(KeyCode.W)) { _cfg.tilt = Mathf.Clamp(_cfg.tilt + 30 * dt, 0, 65); changed = true; }
-            if (Input.GetKey(KeyCode.S) && !ctrl) { _cfg.tilt = Mathf.Clamp(_cfg.tilt - 30 * dt, 0, 65); changed = true; }
+            if (Input.GetKey(KeyCode.W)) { _cfg.tilt = Mathf.Clamp(_cfg.tilt + 30 * dt, MinTilt, 65); changed = true; }
+            if (Input.GetKey(KeyCode.S) && !ctrl) { _cfg.tilt = Mathf.Clamp(_cfg.tilt - 30 * dt, MinTilt, 65); changed = true; }
             var zoom = 0f;
             if (Input.GetKey(KeyCode.Z) || Input.GetKey(KeyCode.Equals) || Input.GetKey(KeyCode.KeypadPlus) || Input.GetKey(KeyCode.PageUp)) zoom -= dt;
             if (Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.Minus) || Input.GetKey(KeyCode.KeypadMinus) || Input.GetKey(KeyCode.PageDown)) zoom += dt;
@@ -84,7 +84,7 @@ namespace SRDMaps
             if (Input.GetMouseButton(0) && !Input.GetMouseButtonDown(0))
             {
                 _cfg.heading -= md.x / px * 180;
-                _cfg.tilt = Mathf.Clamp(_cfg.tilt - md.y / px * 90, 0, 65);
+                _cfg.tilt = Mathf.Clamp(_cfg.tilt - md.y / px * 90, MinTilt, 65);
                 if (md.sqrMagnitude > 0) changed = true;
             }
             if ((Input.GetMouseButton(1) || Input.GetMouseButton(2)) && !Input.GetMouseButtonDown(1) && !Input.GetMouseButtonDown(2) && md.sqrMagnitude > 0)
@@ -95,6 +95,7 @@ namespace SRDMaps
                 _cfg.heading = (_cfg.heading % 360 + 360) % 360;
                 ApplyAll();
                 MarkDirty();
+                _fitAt = Time.unscaledTime + 0.6f;   // 傾き・向きで手前への出方が変わるので、止まったら測り直す
             }
         }
 

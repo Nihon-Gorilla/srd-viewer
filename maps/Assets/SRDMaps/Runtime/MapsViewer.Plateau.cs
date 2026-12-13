@@ -73,11 +73,15 @@ namespace SRDMaps
         /// <summary>PLATEAU の時の高さ: 地面は地理院の標高＋ジオイド高、各点は建物の屋上（無ければ地面）。</summary>
         async Task<(double ground, double[] heights, bool[] ok)> PlateauHeights(double3[] pts)
         {
-            await EnsureBuildings(pts);
-            var n = await GeoidHeight(_cfg.lat, _cfg.lon);
+            // 建物・ジオイド高・標高は同時に取りに行く（順番に待つと、遠くへ移った時に地面の高さが合うまで長く空になる）
+            var bldgTask = EnsureBuildings(pts);
+            var geoidTask = GeoidHeight(_cfg.lat, _cfg.lon);
+            var terrainTask = Dem.Heights(pts, 14);
+            var n = await geoidTask;
             if (!double.IsNaN(n)) _geoidN = n;
             PlaceGround();
-            var terrain = await Dem.Heights(pts, 14);
+            var terrain = await terrainTask;
+            await bldgTask;
             var heights = terrain.Select(h => h + _geoidN).ToArray();
             var sorted = heights.OrderBy(h => h).ToList();
             var ground = sorted[(int)(sorted.Count * 0.2)];
@@ -130,9 +134,9 @@ namespace SRDMaps
                 probe.Add(pts.OrderBy(p => p.x - p.y).Last());
             }
             var munis = new List<string>();
-            foreach (var p in probe)
+            var answers = await Task.WhenAll(probe.Select(p => GetText($"https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat={p.y.ToString("F7", CultureInfo.InvariantCulture)}&lon={p.x.ToString("F7", CultureInfo.InvariantCulture)}")));
+            foreach (var j in answers)
             {
-                var j = await GetText($"https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat={p.y.ToString("F7", CultureInfo.InvariantCulture)}&lon={p.x.ToString("F7", CultureInfo.InvariantCulture)}");
                 var m = j == null ? null : System.Text.RegularExpressions.Regex.Match(j, "\"muniCd\"\\s*:\\s*\"(\\d+)\"");
                 if (m != null && m.Success) { var c = m.Groups[1].Value.PadLeft(5, '0'); if (!munis.Contains(c)) munis.Add(c); }
             }

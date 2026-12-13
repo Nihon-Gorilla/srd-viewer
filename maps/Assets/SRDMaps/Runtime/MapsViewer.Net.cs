@@ -209,7 +209,7 @@ namespace SRDMaps
         void SetView(System.Collections.Generic.Dictionary<string, string> p)
         {
             float F(string k, float cur) => p.TryGetValue(k, out var s) && float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : cur;
-            _cfg.tilt = Mathf.Clamp(F("tilt", _cfg.tilt), 0, 65);
+            _cfg.tilt = Mathf.Clamp(F("tilt", _cfg.tilt), MinTilt, 65);
             _cfg.depth = Mathf.Clamp(F("depth", _cfg.depth), -0.02f, 0.05f);
             if (p.ContainsKey("exaggeration")) { _cfg.exaggeration = Mathf.Clamp(F("exaggeration", _cfg.exaggeration), 0.05f, 3f); _cfg.autoHeight = false; }
             if (p.ContainsKey("auto")) { _cfg.autoHeight = true; Fit(); }
