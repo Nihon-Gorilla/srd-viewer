@@ -1,15 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace SRDDepth
 {
     /// <summary>
     /// 画面の下の操作バー。マウスを動かすと出て、3 秒触らないと消える（起動直後は 6 秒）。
-    /// 画面の面（DepthSurface の 2mm 手前）に置くので、マウスの位置（窓 = 画面全体）からそのまま当たりを決められる。
-    ///   1 段目: TikTok / Shorts / 手元の動画（ドキュメント\SRDViewer\Clips）
-    ///   2 段目: 前 / 再生・停止 / 次 / 音
-    ///   3 段目: 立体を弱く / 今の強さ / 強く / 戻す
+    ///   上の段: TikTok / Shorts / 手元の動画（ドキュメント\SRDViewer\Clips）の切り替え
+    ///   下の段: 前 / 再生・停止 / 次 / 音 | 立体を弱く / 強さ（押すと既定に戻す）/ 強く
+    /// 画面の面（DepthSurface の 2mm 手前）に置く。
+    /// マウス: SRD の絵は Unity の主窓ではなく SRD の画面に開いた別の窓に出るので、Input.mousePosition は使えない。
+    /// Win32 でカーソルの位置とボタンを読み、この exe の一番大きい窓（SRD の画面）の中で、
+    /// 真ん中の縦長の部分（高さ:幅 = 2:1、ELF-MN1 の 1080×2160）を画面の面に対応させる。
     /// キー 1・2・3 でもサイトを切り替える。-depth-ui を付けるとずっと出す（確認用）。
     /// </summary>
     public class DepthUI : MonoBehaviour
@@ -24,59 +27,94 @@ namespace SRDDepth
             ("clips", "手元の動画", "clips"),
         };
 
+        const float mm = 0.001f;
+        static readonly Color Accent = new Color(1f, 0.17f, 0.33f);
+
         class Button
         {
-            public Rect r;          // 画面の面の上の位置 [m]（中心が原点、x 右、y 上）
+            public Rect r;              // 画面の面の上の位置 [m]（中心が原点、x 右、y 上）
             public Action act;
-            public Func<bool> on;   // 選ばれている（色を変える）
-            public Renderer bg;
+            public Func<bool> on;       // 選ばれている
+            public Material bg;         // ホバー・選択の時の背景
+            public List<Material> fg = new List<Material>();   // 図形
             public TextMesh text;
-            public Material bgMat;
+            public float hover;         // 0..1（なめらかに）
         }
 
         readonly List<Button> _buttons = new List<Button>();
         readonly List<Material> _textMats = new List<Material>();
         Font _font;
-        Material _panelMat;
+        Material _panel, _segTrack, _divider;
         TextMesh _strength;
+        readonly List<Material> _dots = new List<Material>();
         float _shownUntil;
-        Vector3 _lastMouse;
+        Vector2Int _lastCursor;
         float _alpha;
-        bool _always;
+        bool _always, _wasDown;
 
         static float SlantH => Mathf.Sqrt(DepthSurface.PanelH * DepthSurface.PanelH + DepthSurface.PanelD * DepthSurface.PanelD);
 
         void Start()
         {
             _always = DepthBoot.Has("-depth-ui");
-            _font = Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic UI", "Yu Gothic", "Meiryo", "MS Gothic", "Arial" }, 64);
+            _font = Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic UI Semibold", "Yu Gothic UI", "Meiryo UI", "Segoe UI", "Arial" }, 64);
             transform.localPosition = new Vector3(0, 0, -0.002f);
             transform.localRotation = Quaternion.identity;
 
-            const float mm = 0.001f;
             float bottom = -SlantH / 2;
-            float Row(int i) => bottom + (6 + i * 9.5f) * mm;  // 下から 3 段目、2 段目、1 段目
-            _panelMat = Quad("Panel", new Rect(-34 * mm, bottom + 1 * mm, 68 * mm, 30 * mm), new Color(0.08f, 0.08f, 0.09f, 0.82f), -0.0002f);
+            // 板: 幅 60mm、高さ 22mm、角の丸み 5mm、下から 4mm
+            var panel = new Rect(-30 * mm, bottom + 4 * mm, 60 * mm, 22 * mm);
+            _panel = Shape("Panel", RoundRect(panel.size, 5 * mm), panel.center, new Color(0.05f, 0.05f, 0.06f, 0.78f), 0);
 
-            // 1 段目: サイト
+            // 上の段: サイトの切り替え（つながった 1 本のつまみ）
+            var segY = panel.yMax - 7 * mm;
+            var seg = new Rect(-27 * mm, segY - 3.5f * mm, 54 * mm, 7 * mm);
+            _segTrack = Shape("SegTrack", RoundRect(seg.size, 3.5f * mm), seg.center, new Color(1, 1, 1, 0.08f), 1);
+            var sw = seg.width / Sites.Length;
             for (var i = 0; i < Sites.Length; i++)
             {
                 var s = Sites[i];
-                Add(new Rect((-32 + i * 21.67f) * mm, Row(2) - 4 * mm, 20.67f * mm, 8 * mm), s.label, s.label.Length > 4 ? 2.7f : 3.1f, () => Open(s.key), () => surface.Site == s.key);
+                var r = new Rect(seg.x + i * sw, seg.y, sw, seg.height);
+                var b = NewButton(r, () => Open(s.key), () => surface.Site == s.key, 3.2f * mm);
+                b.text = Text(s.label, r.center, s.label.Length > 4 ? 2.0f : 2.3f);
             }
-            // 2 段目: 再生
-            Add(new Rect(-32 * mm, Row(1) - 4 * mm, 13 * mm, 8 * mm), "▲ 前", 3.0f, () => surface.Send("prev"));
-            Add(new Rect(-18 * mm, Row(1) - 4 * mm, 20 * mm, 8 * mm), "再生／停止", 2.6f, () => surface.Send("toggle"));
-            Add(new Rect(3 * mm, Row(1) - 4 * mm, 13 * mm, 8 * mm), "▼ 次", 3.0f, () => surface.Send("next"));
-            Add(new Rect(17 * mm, Row(1) - 4 * mm, 15 * mm, 8 * mm), "音を出す", 2.6f, () => surface.Send("unmute"));
-            // 3 段目: 立体
-            Add(new Rect(-32 * mm, Row(0) - 4 * mm, 15 * mm, 8 * mm), "弱く", 3.0f, () => surface.Stronger(false));
-            _strength = Text("立体 1.0", new Vector2(-8.5f * mm, Row(0)), 3.0f, new Color(0.85f, 0.85f, 0.85f));
-            Add(new Rect(1 * mm, Row(0) - 4 * mm, 15 * mm, 8 * mm), "強く", 3.0f, () => surface.Stronger(true));
-            Add(new Rect(17 * mm, Row(0) - 4 * mm, 15 * mm, 8 * mm), "戻す", 3.0f, () => surface.ResetDepth());
+
+            // 下の段: 再生（丸いボタン）と立体の強さ
+            var rowY = panel.y + 6.5f * mm;
+            const float d = 6.6f;  // 丸の直径 [mm]
+            float x = -27 * mm + d / 2 * mm;
+            var prev = NewButton(Circle(x, rowY, d), () => surface.Send("prev"), null, d / 2 * mm);
+            Icon(prev, Triangle(new Vector2(x, rowY + 0.5f * mm), 3.2f * mm, true));
+            x += 7.6f * mm;
+            var play = NewButton(Circle(x, rowY, d), () => surface.Send("toggle"), null, d / 2 * mm);
+            Icon(play, Triangle(new Vector2(x - 1.3f * mm, rowY), 2.8f * mm, false, true));
+            Icon(play, Bar(new Vector2(x + 0.9f * mm, rowY), 0.55f * mm, 2.8f * mm));
+            Icon(play, Bar(new Vector2(x + 2.0f * mm, rowY), 0.55f * mm, 2.8f * mm));
+            x += 7.6f * mm;
+            var next = NewButton(Circle(x, rowY, d), () => surface.Send("next"), null, d / 2 * mm);
+            Icon(next, Triangle(new Vector2(x, rowY - 0.5f * mm), 3.2f * mm, false));
+            x += 7.6f * mm;
+            var snd = NewButton(Circle(x, rowY, d), () => surface.Send("unmute"), null, d / 2 * mm);
+            Speaker(snd, new Vector2(x - 0.4f * mm, rowY));
+
+            _divider = Shape("Divider", RoundRect(new Vector2(0.25f * mm, 5 * mm), 0.12f * mm), new Vector2(x + 4.8f * mm, rowY), new Color(1, 1, 1, 0.18f), 1);
+
+            // 立体: − ●●●●● ＋（中の点の数が強さ。点の所を押すと既定に戻す）
+            float rx = 27 * mm - d / 2 * mm;
+            var plus = NewButton(Circle(rx, rowY, d), () => surface.Stronger(true), null, d / 2 * mm);
+            Icon(plus, Bar(new Vector2(rx, rowY), 2.8f * mm, 0.5f * mm));
+            Icon(plus, Bar(new Vector2(rx, rowY), 0.5f * mm, 2.8f * mm));
+            float lx = x + 4.8f * mm + 1.0f * mm + d / 2 * mm;
+            var minus = NewButton(Circle(lx, rowY, d), () => surface.Stronger(false), null, d / 2 * mm);
+            Icon(minus, Bar(new Vector2(lx, rowY), 2.8f * mm, 0.5f * mm));
+            var mid = (lx + rx) / 2;
+            var meter = new Rect(lx + d / 2 * mm, rowY - 3.5f * mm, rx - lx - d * mm, 7 * mm);
+            NewButton(meter, () => surface.ResetDepth(), null, 3.5f * mm);
+            for (var i = 0; i < 5; i++)
+                _dots.Add(Shape("Dot", RoundRect(new Vector2(1.1f * mm, 1.1f * mm), 0.55f * mm), new Vector2(mid + (i - 2) * 1.8f * mm, rowY + 0.9f * mm), Color.white, 3));
+            _strength = Text("3D", new Vector2(mid, rowY - 1.6f * mm), 1.5f);
 
             _shownUntil = Time.unscaledTime + 6f;
-            _lastMouse = Input.mousePosition;
             Font.textureRebuilt += OnFontRebuilt;
         }
 
@@ -94,97 +132,211 @@ namespace SRDDepth
                 if (s.key == key) { surface.Site = key; surface.Send(s.cmd); }
         }
 
-        // 半透明どうしは距離で並べ替えられるので、描く順を決めておく（板 → ボタン → 文字）
-        Material NewMat(Color c, Texture tex = null, int order = 0)
+        // ---- 形 ----
+
+        static Rect Circle(float x, float y, float dMm) => new Rect(x - dMm / 2 * mm, y - dMm / 2 * mm, dMm * mm, dMm * mm);
+
+        static Mesh RoundRect(Vector2 size, float radius, int seg = 8)
+        {
+            radius = Mathf.Min(radius, size.x / 2, size.y / 2);
+            var v = new List<Vector3> { Vector3.zero };
+            var hx = size.x / 2 - radius; var hy = size.y / 2 - radius;
+            var corners = new[] { new Vector2(hx, hy), new Vector2(-hx, hy), new Vector2(-hx, -hy), new Vector2(hx, -hy) };
+            for (var c = 0; c < 4; c++)
+                for (var i = 0; i <= seg; i++)
+                {
+                    var a = (c * 90 + i * 90f / seg) * Mathf.Deg2Rad;
+                    v.Add(corners[c] + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * radius);
+                }
+            var idx = new List<int>();
+            for (var i = 1; i < v.Count; i++) { idx.Add(0); idx.Add(i % (v.Count - 1) + 1); idx.Add(i); }
+            var m = new Mesh();
+            m.SetVertices(v);
+            m.SetUVs(0, new List<Vector2>(new Vector2[v.Count]));
+            m.SetTriangles(idx, 0);
+            return m;
+        }
+
+        static Mesh Poly(params Vector2[] p)
+        {
+            var m = new Mesh();
+            var v = new List<Vector3>();
+            foreach (var q in p) v.Add(q);
+            var idx = new List<int>();
+            for (var i = 1; i < p.Length - 1; i++) { idx.Add(0); idx.Add(i + 1); idx.Add(i); }
+            m.SetVertices(v);
+            m.SetUVs(0, new List<Vector2>(new Vector2[v.Count]));
+            m.SetTriangles(idx, 0);
+            return m;
+        }
+
+        /// <summary>三角: up = 上向き（前）/ 下向き（次）、right = 右向き（再生）</summary>
+        static (Mesh, Vector2) Triangle(Vector2 c, float s, bool up, bool right = false)
+        {
+            var h = s * 0.8f;
+            if (right) return (Poly(new Vector2(-h / 2, -s / 2), new Vector2(h / 2, 0), new Vector2(-h / 2, s / 2)), c);
+            return up ? (Poly(new Vector2(-s / 2, -h / 2), new Vector2(0, h / 2), new Vector2(s / 2, -h / 2)), c)
+                      : (Poly(new Vector2(-s / 2, h / 2), new Vector2(s / 2, h / 2), new Vector2(0, -h / 2)), c);
+        }
+
+        static (Mesh, Vector2) Bar(Vector2 c, float w, float h) => (RoundRect(new Vector2(w, h), Mathf.Min(w, h) * 0.3f, 2), c);
+
+        void Speaker(Button b, Vector2 c)
+        {
+            Icon(b, (Poly(new Vector2(-1.6f * mm, -0.7f * mm), new Vector2(-1.6f * mm, 0.7f * mm), new Vector2(-0.6f * mm, 0.7f * mm),
+                          new Vector2(0.6f * mm, 1.6f * mm), new Vector2(0.6f * mm, -1.6f * mm), new Vector2(-0.6f * mm, -0.7f * mm)), c));
+            for (var k = 0; k < 2; k++)  // 音の弧
+            {
+                var r = (1.4f + k * 1.0f) * mm;
+                var pts = new List<Vector2>();
+                for (var i = 0; i <= 6; i++) { var a = (-40 + i * 80f / 6) * Mathf.Deg2Rad; pts.Add(new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r); }
+                for (var i = 0; i < 6; i++)
+                {
+                    var p0 = pts[i]; var p1 = pts[i + 1]; var n0 = p0.normalized * 0.22f * mm; var n1 = p1.normalized * 0.22f * mm;
+                    Icon(b, (Poly(p0 - n0, p0 + n0, p1 + n1, p1 - n1), c + new Vector2(0.6f * mm, 0)));
+                }
+            }
+        }
+
+        Material NewMat(Color c, Texture tex, int order)
         {
             var m = new Material(material) { color = c, renderQueue = 4000 + order };
             m.mainTexture = tex != null ? tex : Texture2D.whiteTexture;
             return m;
         }
 
-        Material Quad(string name, Rect r, Color c, float z = 0, int order = 0)
+        Material Shape(string name, Mesh mesh, Vector2 at, Color c, int order)
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            go.name = name;
-            Destroy(go.GetComponent<Collider>());
+            var go = new GameObject(name);
             go.transform.SetParent(transform, false);
-            go.transform.localPosition = new Vector3(r.center.x, r.center.y, z);
-            go.transform.localScale = new Vector3(r.width, r.height, 1);
-            var mr = go.GetComponent<MeshRenderer>();
+            go.transform.localPosition = new Vector3(at.x, at.y, -0.0001f * order);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = NewMat(c, null, order);
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return mr.sharedMaterial;
         }
 
-        TextMesh Text(string s, Vector2 center, float heightMm, Color c)
+        TextMesh Text(string s, Vector2 center, float heightMm)
         {
-            var go = new GameObject("Text");
+            var go = new GameObject("Text " + s);
             go.transform.SetParent(transform, false);
             go.transform.localPosition = new Vector3(center.x, center.y, -0.0004f);
             var tm = go.AddComponent<TextMesh>();
             tm.font = _font;
             tm.fontSize = 64;
-            // TextMesh の 1 行の高さ ≒ fontSize × characterSize / 10（ローカル単位）。文字の見た目の高さはその 7 割ほど
-            tm.characterSize = heightMm * 0.001f / 0.7f * 10f / 64f;
+            // TextMesh の 1 行の高さ ≒ fontSize × characterSize / 10（ローカル単位）。漢字の見た目の高さはその 7 割ほど
+            tm.characterSize = heightMm * mm / 0.7f * 10f / 64f;
             tm.anchor = TextAnchor.MiddleCenter;
             tm.alignment = TextAlignment.Center;
-            tm.color = c;
             tm.text = s;
-            var mat = NewMat(Color.white, _font.material.mainTexture, 2);
+            var mat = NewMat(Color.white, _font.material.mainTexture, 4);
             _textMats.Add(mat);
             go.GetComponent<MeshRenderer>().sharedMaterial = mat;
             return tm;
         }
 
-        void Add(Rect r, string label, float hmm, Action act, Func<bool> on = null)
+        Button NewButton(Rect r, Action act, Func<bool> on, float radius)
         {
             var b = new Button { r = r, act = act, on = on };
-            b.bgMat = Quad("Button " + label, r, new Color(0.25f, 0.25f, 0.27f, 0.95f), -0.0001f, 1);
-            b.text = Text(label, r.center, hmm, Color.white);
+            b.bg = Shape("Button", RoundRect(r.size, radius), r.center, new Color(1, 1, 1, 0), 2);
             _buttons.Add(b);
+            return b;
         }
 
-        /// <summary>マウスの位置 → 画面の面の上の位置 [m]。窓は画面全体（1080×2160）なので比率のまま。</summary>
-        Vector2 MouseOnPanel()
+        void Icon(Button b, (Mesh mesh, Vector2 at) s) => b.fg.Add(Shape("Icon", s.mesh, s.at, Color.white, 3));
+
+        // ---- マウス（Win32） ----
+
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
+        delegate bool EnumProc(IntPtr h, IntPtr p);
+        [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr p);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+
+        RECT _srdWin;
+        float _winAt = -10;
+
+        /// <summary>この exe の一番大きい見えている窓（= SRD の画面いっぱいの窓）</summary>
+        void FindSrdWindow()
         {
-            var m = Input.mousePosition;
-            return new Vector2((m.x / Screen.width - 0.5f) * DepthSurface.PanelW, (m.y / Screen.height - 0.5f) * SlantH);
+            var pid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+            long best = 0; var found = new RECT();
+            EnumWindows((h, _) =>
+            {
+                GetWindowThreadProcessId(h, out var p);
+                if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out var r))
+                {
+                    long a = (long)(r.r - r.l) * (r.b - r.t);
+                    if (a > best) { best = a; found = r; }
+                }
+                return true;
+            }, IntPtr.Zero);
+            _srdWin = found;
+        }
+
+        /// <summary>カーソル → 画面の面の上の位置 [m]。SRD の窓の外なら null。</summary>
+        Vector2? CursorOnPanel(out Vector2Int raw)
+        {
+            GetCursorPos(out var p);
+            raw = new Vector2Int(p.x, p.y);
+            if (Time.unscaledTime - _winAt > 2f) { FindSrdWindow(); _winAt = Time.unscaledTime; }
+            var w = _srdWin.r - _srdWin.l; var h = _srdWin.b - _srdWin.t;
+            if (w <= 0 || h <= 0) return null;
+            var pw = Mathf.Min(w, h / 2);           // 縦長の部分（1080×2160）
+            var left = _srdWin.l + (w - pw) / 2f;
+            var u = (p.x - left) / pw; var v = 1 - (p.y - _srdWin.t) / (float)h;
+            if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+            return new Vector2((u - 0.5f) * DepthSurface.PanelW, (v - 0.5f) * SlantH);
         }
 
         void Update()
         {
             if (surface == null) return;
-            // キー 1・2・3 でサイト
             for (var i = 0; i < Sites.Length; i++)
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i) || Input.GetKeyDown(KeyCode.Keypad1 + i)) Open(Sites[i].key);
 
-            var mouse = Input.mousePosition;
-            var moved = (mouse - _lastMouse).sqrMagnitude > 4f;
-            _lastMouse = mouse;
-            var p = MouseOnPanel();
-            Button hover = null;
-            foreach (var b in _buttons) if (b.r.Contains(p)) hover = b;
-            if (moved || Input.GetMouseButtonDown(0) || Input.anyKeyDown) _shownUntil = Mathf.Max(_shownUntil, Time.unscaledTime + 3f);
-            if (hover != null) _shownUntil = Mathf.Max(_shownUntil, Time.unscaledTime + 1f);
-            var visible = _always || Time.unscaledTime < _shownUntil;
-            if (visible && _alpha > 0.5f && hover != null && Input.GetMouseButtonDown(0)) hover.act();
+            var pos = CursorOnPanel(out var raw);
+            var moved = (raw - _lastCursor).sqrMagnitude > 4;
+            _lastCursor = raw;
+            var down = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+            var click = down && !_wasDown;
+            _wasDown = down;
 
-            _alpha = Mathf.MoveTowards(_alpha, visible ? 1 : 0, Time.unscaledDeltaTime * (visible ? 8f : 3f));
-            _strength.text = $"立体 {surface.Strength:0.0}";
-            _panelMat.color = new Color(0.08f, 0.08f, 0.09f, 0.82f * _alpha);
+            Button hover = null;
+            if (pos.HasValue) foreach (var b in _buttons) if (b.r.Contains(pos.Value)) hover = b;
+            if ((moved && pos.HasValue) || Input.anyKeyDown) _shownUntil = Mathf.Max(_shownUntil, Time.unscaledTime + 3f);
+            if (hover != null) _shownUntil = Mathf.Max(_shownUntil, Time.unscaledTime + 1.5f);
+            var visible = _always || Time.unscaledTime < _shownUntil;
+            if (click && visible && _alpha > 0.5f && hover != null) { Debug.Log($"[Depth] ボタン {_buttons.IndexOf(hover)}"); hover.act(); }
+
+            _alpha = Mathf.MoveTowards(_alpha, visible ? 1 : 0, Time.unscaledDeltaTime * (visible ? 6f : 2.5f));
+            var a = Mathf.SmoothStep(0, 1, _alpha);
+            _panel.color = new Color(0.05f, 0.05f, 0.06f, 0.78f * a);
+            _segTrack.color = new Color(1, 1, 1, 0.08f * a);
+            _divider.color = new Color(1, 1, 1, 0.18f * a);
             foreach (var b in _buttons)
             {
+                b.hover = Mathf.MoveTowards(b.hover, b == hover ? 1 : 0, Time.unscaledDeltaTime * 10f);
                 var on = b.on != null && b.on();
-                var c = on ? new Color(0.95f, 0.17f, 0.33f) : b == hover ? new Color(0.42f, 0.42f, 0.46f) : new Color(0.25f, 0.25f, 0.27f);
-                if (b == hover && Input.GetMouseButton(0)) c *= 0.8f;
-                c.a = 0.95f * _alpha;
-                b.bgMat.color = c;
-                b.text.color = new Color(1, 1, 1, _alpha);
+                var pressed = b == hover && down;
+                var bg = on ? new Color(1, 1, 1, 0.95f) : new Color(1, 1, 1, (0.16f * b.hover + (pressed ? 0.12f : 0)));
+                bg.a *= a;
+                b.bg.color = bg;
+                var fg = on ? new Color(0.05f, 0.05f, 0.06f, a) : new Color(1, 1, 1, (0.78f + 0.22f * b.hover) * a);
+                foreach (var m in b.fg) m.color = fg;
+                if (b.text != null) b.text.color = fg;
             }
-            _strength.color = new Color(0.85f, 0.85f, 0.85f, _alpha);
+            // 強さ 1 で 3 つ、×1.2 ごとに 1 つ増減
+            var lit = Mathf.Clamp(Mathf.RoundToInt(3 + Mathf.Log(surface.Strength) / Mathf.Log(1.2f)), 0, 5);
+            for (var i = 0; i < _dots.Count; i++) _dots[i].color = i < lit ? new Color(Accent.r, Accent.g, Accent.b, a) : new Color(1, 1, 1, 0.22f * a);
+            _strength.text = $"3D ×{surface.Strength:0.0}";
+            _strength.color = new Color(1, 1, 1, 0.6f * a);
             foreach (var m in _textMats) if (m.mainTexture != _font.material.mainTexture) m.mainTexture = _font.material.mainTexture;
-            // 出ている間はカーソルを見せ、消えたら隠す
-            Cursor.visible = _alpha > 0.01f;
         }
     }
 }
