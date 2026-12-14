@@ -46,7 +46,7 @@ for n in os.listdir(unity):
 work = os.path.join(out_root, "_pyi")
 subprocess.check_call([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--console", "--name", "depthcast",
                        "--distpath", stage, "--workpath", os.path.join(work, "build"), "--specpath", work,
-                       "--paths", HERE, "--hidden-import", "browser",
+                       "--paths", HERE, "--hidden-import", "browser", "--hidden-import", "clips",
                        "--exclude-module", "torch", "--exclude-module", "transformers", "--exclude-module", "tkinter",
                        "--exclude-module", "matplotlib", os.path.join(HERE, "depthcast.py")])
 # OpenCV の動画入出力（ffmpeg、約 30MB）は使わない

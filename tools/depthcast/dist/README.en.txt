@@ -17,6 +17,10 @@ Usage
    Sign in to Instagram / TikTok once in this dedicated Chrome (it uses its own profile).
 
 Controls (in the SRDDepth window)
+  Move the mouse to show the control bar at the bottom (hides after 3 seconds):
+  TikTok / Shorts / Local videos (Documents\SRDViewer\Clips), prev / play-pause / next / sound,
+  depth weaker / stronger / reset. The last site is remembered.
+  1 / 2 / 3                         TikTok / Shorts / local videos
   Wheel / PageDown, PageUp / N, B   next / previous video
   Space                             play / pause
   M                                 unmute

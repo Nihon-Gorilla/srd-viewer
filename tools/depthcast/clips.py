@@ -31,19 +31,34 @@ show(0);
 """
 
 
+EMPTY = """<!doctype html><html><head><meta charset="utf-8"><title>SRD Clips 0</title>
+<style>html,body{margin:0;height:100%;background:#333;color:#eee;font:32px 'Yu Gothic UI',sans-serif;display:flex;align-items:center;justify-content:center;text-align:center}</style></head>
+<body><div>動画（mp4・webm・mov）を<br>このフォルダに入れてください<br><br><small>__DIR__</small></div></body></html>
+"""
+
+DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Documents", "SRDViewer", "Clips")
+
+
+def write_page(folder=DEFAULT_DIR):
+    """clips.html を書いて (file:// の URL, 本数) を返す。動画が無ければ、入れる場所を出すページ。"""
+    os.makedirs(folder, exist_ok=True)
+    files = sorted(f for f in os.listdir(folder) if f.lower().endswith((".mp4", ".webm", ".mov", ".m4v")))
+    out = os.path.join(folder, "clips.html")
+    with open(out, "w", encoding="utf-8") as f:
+        if files:
+            f.write(PAGE.replace("__FILES__", json.dumps([urllib.parse.quote(x) for x in files])))
+        else:
+            f.write(EMPTY.replace("__DIR__", folder))
+    return "file:///" + out.replace("\\", "/"), len(files)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("folder", nargs="?", default=os.path.join(os.path.expanduser("~"), "Documents", "SRDViewer", "Clips"))
+    ap.add_argument("folder", nargs="?", default=DEFAULT_DIR)
     ap.add_argument("--open", action="store_true", help="専用 Chrome の前のタブで開く")
     a = ap.parse_args()
-    files = sorted(f for f in os.listdir(a.folder) if f.lower().endswith((".mp4", ".webm", ".mov")))
-    if not files:
-        sys.exit("動画がありません: " + a.folder)
-    out = os.path.join(a.folder, "clips.html")
-    with open(out, "w", encoding="utf-8") as f:
-        f.write(PAGE.replace("__FILES__", json.dumps([urllib.parse.quote(x) for x in files])))
-    url = "file:///" + out.replace("\\", "/")
-    print(url, f"（{len(files)} 本）")
+    url, n = write_page(a.folder)
+    print(url, f"（{n} 本）")
     if a.open:
         import browser
         pages = [p for p in browser._json("/json/list") if p.get("type") == "page"]

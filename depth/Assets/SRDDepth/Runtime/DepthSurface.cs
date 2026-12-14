@@ -29,6 +29,39 @@ namespace SRDDepth
             public float farCm = 2.5f;    // 一番奥（画面より奥へ）
             public float shiftCm = 0f;    // 全体を奥へ
             public float fill = 0.97f;    // 画面に対する大きさ
+            public string site = "tiktok"; // 最後に開いたサイト（DepthUI.Sites の key）。次の起動はここから
+        }
+
+        public static Config LoadConfig()
+        {
+            var c = new Config();
+            try { var p = Path.Combine(Application.persistentDataPath, "depth.json"); if (File.Exists(p)) JsonUtility.FromJsonOverwrite(File.ReadAllText(p), c); }
+            catch (Exception e) { Debug.LogWarning(e); }
+            return c;
+        }
+
+        public string Site { get => _cfg.site; set { _cfg.site = value; Save(); } }
+        /// <summary>立体の強さ（既定を 1 とする）</summary>
+        public float Strength => _cfg.nearCm / new Config().nearCm;
+
+        public void Stronger(bool up)
+        {
+            var k = up ? 1.2f : 1 / 1.2f;
+            _cfg.nearCm *= k; _cfg.farCm *= k;
+            Save();
+        }
+
+        public void ResetDepth()
+        {
+            var site = _cfg.site;
+            _cfg = new Config { site = site };
+            Save();
+        }
+
+        void Save()
+        {
+            Debug.Log($"[Depth] 手前 {_cfg.nearCm - _cfg.shiftCm:F2}cm 奥 {_cfg.farCm + _cfg.shiftCm:F2}cm サイト {_cfg.site}");
+            try { File.WriteAllText(CfgPath, JsonUtility.ToJson(_cfg, true)); } catch (Exception e) { Debug.LogWarning(e); }
         }
 
         Config _cfg = new Config();
@@ -44,7 +77,7 @@ namespace SRDDepth
 
         void Awake()
         {
-            try { if (File.Exists(CfgPath)) JsonUtility.FromJsonOverwrite(File.ReadAllText(CfgPath), _cfg); } catch (Exception e) { Debug.LogWarning(e); }
+            _cfg = LoadConfig();
             float F(string name, float v) { var s = DepthBoot.Arg(name); return s != null && float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ? x : v; }
             _cfg.nearCm = F("-depth-near", _cfg.nearCm);
             _cfg.farCm = F("-depth-far", _cfg.farCm);
@@ -124,7 +157,7 @@ namespace SRDDepth
         float _wheelAt;
 
         /// <summary>ブラウザの操作を depthcast.py（127.0.0.1:9334）へ送る。</summary>
-        void Send(string cmd)
+        public void Send(string cmd)
         {
             try
             {
@@ -144,15 +177,11 @@ namespace SRDDepth
             if (Input.GetKeyDown(KeyCode.PageUp) || Input.GetKeyDown(KeyCode.B)) Send("prev");
             if (Input.GetKeyDown(KeyCode.Space)) Send("toggle");
             if (Input.GetKeyDown(KeyCode.M)) Send("unmute");
-            var changed = false;
-            if (Input.GetKeyDown(KeyCode.UpArrow)) { _cfg.nearCm *= 1.2f; _cfg.farCm *= 1.2f; changed = true; }
-            if (Input.GetKeyDown(KeyCode.DownArrow)) { _cfg.nearCm /= 1.2f; _cfg.farCm /= 1.2f; changed = true; }
-            if (Input.GetKeyDown(KeyCode.LeftArrow)) { _cfg.shiftCm -= 0.25f; changed = true; }
-            if (Input.GetKeyDown(KeyCode.RightArrow)) { _cfg.shiftCm += 0.25f; changed = true; }
-            if (Input.GetKeyDown(KeyCode.R)) { _cfg = new Config(); changed = true; }
-            if (!changed) return;
-            Debug.Log($"[Depth] 手前 {_cfg.nearCm - _cfg.shiftCm:F2}cm 奥 {_cfg.farCm + _cfg.shiftCm:F2}cm");
-            try { File.WriteAllText(CfgPath, JsonUtility.ToJson(_cfg, true)); } catch (Exception e) { Debug.LogWarning(e); }
+            if (Input.GetKeyDown(KeyCode.UpArrow)) Stronger(true);
+            if (Input.GetKeyDown(KeyCode.DownArrow)) Stronger(false);
+            if (Input.GetKeyDown(KeyCode.LeftArrow)) { _cfg.shiftCm -= 0.25f; Save(); }
+            if (Input.GetKeyDown(KeyCode.RightArrow)) { _cfg.shiftCm += 0.25f; Save(); }
+            if (Input.GetKeyDown(KeyCode.R)) ResetDepth();
         }
 
         void OnDestroy() { _reader?.Dispose(); _udp?.Close(); }

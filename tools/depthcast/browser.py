@@ -144,6 +144,8 @@ def launch_chrome(url):
                       # ほかの窓（SRDDepth の全画面など）に隠れても再生・描画を止めない（取り込みは隠れていてもできる）
                       "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows",
                       "--disable-renderer-backgrounding",
+                      # 手元の動画（clips.html）やサイトの動画を、クリック無しで再生できるように
+                      "--autoplay-policy=no-user-gesture-required",
                       "--new-window", url], close_fds=True)
     for _ in range(50):
         if debug_port_open():
@@ -195,7 +197,22 @@ class BrowserTracker:
 
     def command(self, cmd):
         """SRDDepth の窓からの操作をページへ送る。next / prev: ↓↑ キー（次/前の動画）、
-        toggle: 再生と一時停止、unmute: 音を出す。"""
+        toggle: 再生と一時停止、unmute: 音を出す、open <URL>: 前のタブでページを開く、clips: 手元の動画（clips.py）。"""
+        if cmd == "clips" or cmd.startswith("open "):
+            if cmd == "clips":
+                import clips
+                url, _ = clips.write_page()
+            else:
+                url = cmd[5:].strip()
+            pages = self._pages()
+            if not pages:
+                launch_chrome(url)
+                return
+            tg = self._targets.get(pages[0]["id"]) or _Target(pages[0]["webSocketDebuggerUrl"])
+            self._targets.setdefault(pages[0]["id"], tg)
+            tg.call("Page.navigate", {"url": url})
+            tg.call("Page.bringToFront", {})
+            return
         with self.lock:
             cur = getattr(self, "_cur", None)
         if not cur:

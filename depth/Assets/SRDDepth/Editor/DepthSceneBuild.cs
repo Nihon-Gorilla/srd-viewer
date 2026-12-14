@@ -43,6 +43,10 @@ namespace SRDDepth.EditorTools
             var matPath = Dir + "/Materials/DepthSurface.mat";
             var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
             if (mat == null) { mat = new Material(sh); AssetDatabase.CreateAsset(mat, matPath); }
+            var uiPath = Dir + "/Materials/DepthUI.mat";
+            var uiMat = AssetDatabase.LoadAssetAtPath<Material>(uiPath);
+            if (uiMat == null) { uiMat = new Material(Shader.Find("SRDDepth/UI")); AssetDatabase.CreateAsset(uiMat, uiPath); }
+            _uiMat = uiMat;
             AssetDatabase.SaveAssets();
 
             var boot = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -82,12 +86,20 @@ namespace SRDDepth.EditorTools
             return report.summary.result == BuildResult.Succeeded ? 0 : 4;
         }
 
+        static Material _uiMat;
+
         static void AddSurface(Transform parent, Material mat)
         {
             var go = new GameObject("DepthSurface");
             go.transform.SetParent(parent, false);
             go.SetActive(false);
-            go.AddComponent<DepthSurface>().material = mat;
+            var surf = go.AddComponent<DepthSurface>();
+            surf.material = mat;
+            var ui = new GameObject("DepthUI");
+            ui.transform.SetParent(go.transform, false);
+            var c = ui.AddComponent<DepthUI>();
+            c.material = _uiMat;
+            c.surface = surf;
             go.SetActive(true);
         }
     }

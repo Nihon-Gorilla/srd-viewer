@@ -179,6 +179,7 @@ class _Post:
         self.lo = self.hi = None
         self.k = None
         self.prev = None
+        self.prof = {}
 
     def post(self, disp: np.ndarray, temporal=0.0):
         v = disp.ravel()[::7]
@@ -228,6 +229,8 @@ class DepthOrt(_Post):
         if device < 0:
             self.device = self._pick_device()
         self.dev = f"DirectML {self.device}"
+        m, sd = np.asarray(MEAN, np.float32), np.asarray(STD, np.float32)
+        self.lut = ((np.arange(256, dtype=np.float32)[None] / 255 - m[:, None]) / sd[:, None]).astype(np.float16)
         self.dtype = "fp16"
 
     def _pick_device(self):
@@ -267,13 +270,24 @@ class DepthOrt(_Post):
                 self.sessions.pop(next(iter(self.sessions)))
         return self.sessions[key]
 
-    def run(self, rgb: np.ndarray, temporal=0.0):
-        h, w = rgb.shape[:2]
+    def prepare(self, rgba: np.ndarray):
+        """CPU 側: 縮小と正規化。GPU の推論と重ねて動かす（Worker）。"""
+        h, w = rgba.shape[:2]
         iw, ih = self.size_for(self.short, w, h)
-        x = cv2.resize(rgb, (iw, ih), interpolation=cv2.INTER_AREA).astype(np.float32) * (1 / 255.0)
-        x = ((x - MEAN) / STD).transpose(2, 0, 1)[None].astype(np.float16)
+        # 4ch のまま縮小する（rgba[..., :3] のような飛び飛びの配列を渡すと、全体の複写が入って 9ms かかる。4ch なら 1.5ms）
+        sm = cv2.resize(rgba, (iw, ih), interpolation=cv2.INTER_AREA)
+        x = np.empty((1, 3, ih, iw), np.float16)
+        for c in range(3):  # 正規化は表引き（浮動小数の計算より速い: 4.7ms → 2.2ms）
+            np.take(self.lut[c], sm[..., c], out=x[0, c])
+        return x
+
+    def finish(self, x, temporal=0.0):
+        ih, iw = x.shape[2:]
         disp = self._session(iw, ih).run(None, {"image": x})[0][0].astype(np.float32)
         return self.post(disp, temporal)
+
+    def run(self, rgba: np.ndarray, temporal=0.0):
+        return self.finish(self.prepare(rgba), temporal)
 
 
 class Depth(_Post):
@@ -291,17 +305,64 @@ class Depth(_Post):
         self.mean = torch.tensor(MEAN, device=self.dev).view(1, 3, 1, 1)
         self.std = torch.tensor(STD, device=self.dev).view(1, 3, 1, 1)
 
+    def prepare(self, rgba):
+        return rgba
+
+    def finish(self, rgba, temporal=0.0):
+        return self.run(rgba, temporal)
+
     def run(self, rgb: np.ndarray, temporal=0.0):
         torch = self.torch
         h, w = rgb.shape[:2]
         iw, ih = self.size_for(self.short, w, h)
         with torch.no_grad():
             # 縮小と正規化は GPU で（縦動画 1080×1920 だと CPU の縮小だけで 10ms 近くかかる）
-            t = torch.from_numpy(np.ascontiguousarray(rgb)).to(self.dev).permute(2, 0, 1)[None].float() / 255.0
+            t = torch.from_numpy(rgb).to(self.dev)[..., :3].permute(2, 0, 1)[None].float() / 255.0
             t = torch.nn.functional.interpolate(t, size=(ih, iw), mode="bilinear", antialias=True, align_corners=False)
             t = ((t - self.mean) / self.std).to(self.dtype)
             disp = self.m(pixel_values=t).predicted_depth[0].float().cpu().numpy()
         return self.post(disp, temporal)
+
+
+class Worker(threading.Thread):
+    """推論と共有メモリへの書き込みを別のスレッドで。取り込み・切り抜き・縮小（CPU）と GPU の推論を重ねる。
+    待ちは 1 枚だけ: 推論中に次の 1 枚を用意しておき、さらに次が来たら新しい方で置き換える。"""
+
+    def __init__(self, depth, shm, temporal):
+        super().__init__(daemon=True)
+        self.depth, self.shm, self.temporal = depth, shm, temporal
+        self.cv = threading.Condition()
+        self.job = None
+        self.done = 0
+        self.ms = 0.0
+        self.last = None
+        self.error = None
+        self.start()
+
+    def submit(self, rgba, x):
+        with self.cv:
+            self.job = (rgba, x)
+            self.cv.notify_all()
+
+    def run(self):
+        while True:
+            with self.cv:
+                while self.job is None:
+                    self.cv.wait()
+                rgba, x = self.job
+                self.job = None
+            t = time.perf_counter()
+            try:
+                d = self.depth.finish(x, self.temporal)
+            except Exception as e:  # 次の 1 枚で続ける
+                self.error = e
+                continue
+            # Unity のテクスチャは下の行から → 上下を返して書く
+            self.shm.write(np.ascontiguousarray(rgba[::-1]), np.ascontiguousarray(d[::-1]))
+            with self.cv:
+                self.ms += (time.perf_counter() - t) * 1000
+                self.done += 1
+                self.last = (rgba, d)
 
 
 def find_model():
@@ -325,7 +386,7 @@ def start_command_listener(tracker):
     def loop():
         while True:
             try:
-                cmd = sock.recv(64).decode("ascii", "ignore").strip()
+                cmd = sock.recv(4096).decode("utf-8", "ignore").strip()
                 tracker.command(cmd)
                 print(f"[depthcast] 操作: {cmd}", flush=True)
             except Exception as e:
@@ -341,6 +402,7 @@ def main():
     ap.add_argument("--image", help="1 枚の画像を流す（確認用）")
     ap.add_argument("--size", type=int, default=364, help="推論の短辺（14 の倍数に丸める）")
     ap.add_argument("--fp32", action="store_true", help="torch のみ")
+    ap.add_argument("--prof", action="store_true", help="処理ごとの時間を出す")
     ap.add_argument("--backend", choices=["auto", "ort", "torch"], default="auto", help="auto: ONNX のモデルがあれば ONNX Runtime + DirectML")
     ap.add_argument("--model", help="ONNX のモデル（既定: exe / スクリプトの隣の models/da2s_fp16.onnx）")
     ap.add_argument("--device", type=int, default=-1, help="DirectML の GPU 番号（DXGI の順）。既定は測って一番速いもの")
@@ -350,6 +412,9 @@ def main():
     ap.add_argument("--dump", help="終わる時の 1 組を png に書き出す（確認用、拡張子なしの名前）")
     ap.add_argument("--seconds", type=float, default=0, help="この秒数で終わる（測定用）")
     a = ap.parse_args()
+    if a.url == "clips":  # 手元の動画（ドキュメント\SRDViewer\Clips）
+        import clips
+        a.url = clips.write_page()[0]
     for f in (sys.stdout, sys.stderr):  # ログはファイルへ。ページのタイトルの絵文字などで落ちないように
         try:
             f.reconfigure(encoding="utf-8", errors="replace")
@@ -393,6 +458,7 @@ def main():
 
     fixed = tuple(int(v) for v in a.crop.split(",")) if a.crop else None
     auto = AutoCrop()
+    worker = Worker(depth, shm, a.temporal)
     t0 = time.perf_counter()
     stat_t, n, lastcount, inf_ms = t0, 0, 0, 0.0
     last = None
@@ -439,6 +505,7 @@ def main():
         else:
             box = auto.update(f) if grab is not None else None
             x, y, w, h = (0, 0, f.shape[1], f.shape[0]) if box is None else [int(v) for v in box]
+        tl = time.perf_counter()
         crop = f[y:y + h, x:x + w]
         if crop.size == 0 or min(crop.shape[:2]) < 32:
             time.sleep(0.01)
@@ -448,21 +515,32 @@ def main():
             crop = cv2.resize(crop, (int(crop.shape[1] * s), int(crop.shape[0] * s)), interpolation=cv2.INTER_AREA)
         rgba = cv2.cvtColor(crop, cv2.COLOR_BGRA2RGBA)
         rgba[..., 3] = 255
-        ti = time.perf_counter()
-        d = depth.run(rgba[..., :3], a.temporal)
-        inf_ms += (time.perf_counter() - ti) * 1000
-        # Unity のテクスチャは下の行から → 上下を返して書く
-        shm.write(np.ascontiguousarray(rgba[::-1]), np.ascontiguousarray(d[::-1]))
-        n += 1
-        last = (rgba, d)
+        tp = time.perf_counter()
+        worker.submit(rgba, depth.prepare(rgba))
+        P = depth.prof
+        P["crop"] = P.get("crop", 0) + (tp - tl) * 1000
+        P["prep"] = P.get("prep", 0) + (time.perf_counter() - tp) * 1000
+        P["k"] = P.get("k", 0) + 1
         now = time.perf_counter()
         if now - stat_t >= 2:
+            with worker.cv:
+                n, inf_ms, last = worker.done, worker.ms, worker.last
+                worker.done, worker.ms = 0, 0.0
+            if worker.error:
+                print(f"[depthcast] 推論の失敗: {worker.error}", flush=True)
+                worker.error = None
             cap = (grab.count - capn0) / (now - stat_t) if grab else 0
             capn0 = grab.count if grab else 0
-            print(f"[depthcast] {n / (now - stat_t):.1f} fps（取り込み {cap:.0f} fps）, 推論 {inf_ms / max(1, n):.1f} ms, 範囲 {x},{y} {w}x{h}, 深度 {d.shape[1]}x{d.shape[0]} 逆深度 {depth.lo:.2f}〜{depth.hi:.2f} 強さ {depth.k:.2f}", flush=True)
-            stat_t, n, inf_ms = now, 0, 0.0
+            dd = last[1] if last else np.zeros((0, 0))
+            print(f"[depthcast] {n / (now - stat_t):.1f} fps（取り込み {cap:.0f} fps）, 推論 {inf_ms / max(1, n):.1f} ms, 範囲 {x},{y} {w}x{h}, 深度 {dd.shape[1]}x{dd.shape[0]} 逆深度 {depth.lo or 0:.2f}〜{depth.hi or 0:.2f} 強さ {depth.k or 0:.2f}", flush=True)
+            if a.prof:
+                k = max(1, P.pop("k", 1))
+                print(f"[depthcast] 内訳 ms（1 枚あたり）: 切り抜き {P.get('crop', 0) / k:.1f}, 縮小・正規化 {P.get('prep', 0) / k:.1f}, 推論＋後処理＋書き込み {inf_ms / max(1, n):.1f}（別スレッド）", flush=True)
+                P.clear()
+            stat_t = now
         if still is not None:
             time.sleep(0.03)
+    last = worker.last
     if a.dump and last is not None:  # 最後の 1 組
         cv2.imwrite(a.dump + "_color.png", cv2.cvtColor(last[0], cv2.COLOR_RGBA2BGR))
         cv2.imwrite(a.dump + "_depth.png", (last[1] * 255).astype(np.uint8))

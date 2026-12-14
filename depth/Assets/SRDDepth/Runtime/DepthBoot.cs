@@ -43,7 +43,15 @@ namespace SRDDepth
             var exe = System.IO.Path.Combine(dir, "depthcast", "depthcast.exe");
             if (!System.IO.File.Exists(exe)) return;
             if (System.Diagnostics.Process.GetProcessesByName("depthcast").Length > 0) return;
-            var args = "--url \"" + (Arg("-depth-url") ?? "https://www.tiktok.com/") + "\"";
+            // 最初に開くページ: -depth-url、なければ前回のサイト（DepthUI の操作バーで選んだもの）
+            var url = Arg("-depth-url");
+            if (url == null)
+            {
+                var site = DepthSurface.LoadConfig().site;
+                foreach (var st in DepthUI.Sites)
+                    if (st.key == site) url = st.cmd == "clips" ? "clips" : st.cmd.Substring(5);
+            }
+            var args = "--url \"" + (url ?? "https://www.tiktok.com/foryou") + "\"";
             if (Arg("-depth-gpu") != null) args += " --device " + Arg("-depth-gpu");
             var log = System.IO.Path.Combine(Application.persistentDataPath, "depthcast.log");
             try
