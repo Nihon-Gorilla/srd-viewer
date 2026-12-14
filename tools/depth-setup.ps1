@@ -12,6 +12,8 @@ if (-not (Test-Path (Join-Path $dst 'SRDisplayUnityPlugin'))) {
     Copy-Item (Join-Path $src 'SRDisplayUnityPlugin.meta') $dst
     Write-Host 'copied SRDisplayUnityPlugin'
 }
+# read the device temperature off the main thread (the plugin's per-frame call can block for minutes)
+python (Join-Path $PSScriptRoot 'patch-srd-plugin.py') (Join-Path $dst 'SRDisplayUnityPlugin')
 $shared = Join-Path $dst 'Shared'
 New-Item -ItemType Directory -Force $shared | Out-Null
 $link = Join-Path $shared 'Calibration'

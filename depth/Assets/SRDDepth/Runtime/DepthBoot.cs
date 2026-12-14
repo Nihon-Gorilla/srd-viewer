@@ -19,6 +19,8 @@ namespace SRDDepth
         {
             SRDViewer.Calibration.SrdTuner.HotkeysEnabled = false;
             SRDViewer.Calibration.SrdTuner.ShowPanelAtStart = false;
+            // VSync はオフ（SRD の推奨）。動画は 30fps 前後なので 60 で十分。上限なしだと Radeon で 800fps 回り、同じ GPU の LLM の邪魔になる
+            Application.targetFrameRate = 60;
         }
 
         void Start() => SceneManager.LoadScene(Has("-depth-preview") ? "DepthPreview" : "Depth");

@@ -22,6 +22,8 @@ import cv2
 import numpy as np
 import torch
 
+sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
+
 SHM_NAME = "SRDDepthCast"
 HEADER = 64
 MAX_COLOR = 1920 * 1920 * 4
@@ -95,6 +97,7 @@ class Grabber:
         def on_closed():
             self.closed = True
 
+        self.hwnd = hwnd
         self.control = cap.start_free_threaded()
 
     def latest(self):
@@ -178,10 +181,13 @@ class Depth:
         self.m = AutoModelForDepthEstimation.from_pretrained("depth-anything/Depth-Anything-V2-Small-hf").to(self.dev, self.dtype).eval()
         self.short = short_side
         self.lo = self.hi = None
+        self.k = None
+        self.mean = torch.tensor(MEAN, device=self.dev).view(1, 3, 1, 1)
+        self.std = torch.tensor(STD, device=self.dev).view(1, 3, 1, 1)
         self.prev = None
 
     def size_for(self, w, h):
-        s = self.short / min(w, h)
+        s = min(self.short / min(w, h), 1008 / max(w, h))  # 長い辺は 1008 まで（共有メモリの深度は 1024 まで）
         r = lambda v: max(14, int(round(v * s / 14)) * 14)
         return r(w), r(h)
 
@@ -189,9 +195,10 @@ class Depth:
     def run(self, rgb: np.ndarray, temporal=0.0):
         h, w = rgb.shape[:2]
         iw, ih = self.size_for(w, h)
-        x = cv2.resize(rgb, (iw, ih), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
-        x = (x - MEAN) / STD
-        t = torch.from_numpy(x.transpose(2, 0, 1)[None]).to(self.dev, self.dtype)
+        # 縮小と正規化は GPU で（縦動画 1080×1920 だと CPU の縮小だけで 10ms 近くかかる）
+        t = torch.from_numpy(np.ascontiguousarray(rgb)).to(self.dev).permute(2, 0, 1)[None].float() / 255.0
+        t = torch.nn.functional.interpolate(t, size=(ih, iw), mode="bilinear", antialias=True, align_corners=False)
+        t = ((t - self.mean) / self.std).to(self.dtype)
         disp = self.m(pixel_values=t).predicted_depth[0].float()  # 相対の逆深度（大きいほど手前）
         v = disp.flatten()[::7]
         q = [v.kthvalue(max(1, int(v.numel() * 0.02))).values.item(), v.kthvalue(int(v.numel() * 0.98)).values.item()]
@@ -201,6 +208,12 @@ class Depth:
             self.lo += (q[0] - self.lo) * 0.1
             self.hi += (q[1] - self.hi) * 0.1
         d = ((disp - self.lo) / max(1e-6, self.hi - self.lo)).clamp(0, 1)
+        # 奥行きの少ない絵（文字だけ・正面の壁など）は、範囲を広げると無い凹凸が強調されるので弱める。
+        # 逆深度の広がり (hi-lo)/hi: 侍の胸像 0.97、白地に文字の広告 0.53（2026-12-13 測定）
+        spread = (self.hi - self.lo) / max(1e-6, abs(self.hi))
+        k = min(1.0, max(0.25, (spread - 0.3) / 0.5))
+        self.k = k if self.k is None else self.k + (k - self.k) * 0.1
+        d = 0.5 + (d - 0.5) * self.k
         if self.dilate > 0:
             # 手前の物の輪郭を少し外へ広げてからぼかす。輪郭で引き伸ばされる三角形が背景の色になり、
             # 手前の物の色が奥へ引きずられて見えるのを減らす
@@ -218,7 +231,8 @@ class Depth:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--window", help="タイトルの一部（既定: TikTok/Instagram/YouTube を含む Chrome/Edge）")
+    ap.add_argument("--url", default="https://www.tiktok.com/", help="専用 Chrome で最初に開くページ（既定のモード）")
+    ap.add_argument("--window", help="専用 Chrome を使わず、タイトルの一部で選んだウィンドウを取り込む（動画の枠は動きから推測）")
     ap.add_argument("--crop", help="x,y,w,h（ウィンドウ内のピクセル）。既定は自動")
     ap.add_argument("--image", help="1 枚の画像を流す（確認用）")
     ap.add_argument("--size", type=int, default=364, help="推論の短辺（14 の倍数に丸める）")
@@ -229,6 +243,8 @@ def main():
     ap.add_argument("--dump", help="終わる時の 1 組を png に書き出す（確認用、拡張子なしの名前）")
     ap.add_argument("--seconds", type=float, default=0, help="この秒数で終わる（測定用）")
     a = ap.parse_args()
+    import browser
+    browser.set_dpi_aware()
 
     shm = Shm()
     depth = Depth(a.size, not a.fp32, a.dilate)
@@ -236,11 +252,12 @@ def main():
 
     grab = None
     still = None
+    tracker = None
     if a.image:
         still = cv2.imread(a.image, cv2.IMREAD_UNCHANGED)
         if still.shape[2] == 3:
             still = cv2.cvtColor(still, cv2.COLOR_BGR2BGRA)
-    else:
+    elif a.window:
         hwnd, title = find_window(a.window)
         while hwnd is None:
             print("[depthcast] ウィンドウが見つからない。待っています…", flush=True)
@@ -248,6 +265,12 @@ def main():
             hwnd, title = find_window(a.window)
         print(f"[depthcast] 取り込み: {title}", flush=True)
         grab = Grabber(hwnd)
+    else:
+        if browser.launch_chrome(a.url):
+            print(f"[depthcast] 専用 Chrome を起動（{browser.PROFILE}）", flush=True)
+        else:
+            print("[depthcast] 起動中の専用 Chrome を使う", flush=True)
+        tracker = browser.BrowserTracker()
 
     fixed = tuple(int(v) for v in a.crop.split(",")) if a.crop else None
     auto = AutoCrop()
@@ -255,11 +278,30 @@ def main():
     stat_t, n, lastcount, inf_ms = t0, 0, 0, 0.0
     last = None
     capn0 = 0
+    note = ""
     while True:
         if a.seconds and time.perf_counter() - t0 > a.seconds:
             break
+        box = None
+        if tracker is not None:
+            hwnd, box, info = tracker.latest()
+            msg = info.get("error") or (info.get("title") if box else "動画なし: " + str(info.get("title")))
+            if msg != note:
+                note = msg
+                print(f"[depthcast] {msg}", flush=True)
+            if hwnd and (grab is None or grab.hwnd != hwnd or grab.closed):
+                if grab is not None:
+                    grab.control.stop()
+                grab = Grabber(hwnd)
+                lastcount = capn0 = 0
+            if grab is None or box is None:
+                time.sleep(0.05)
+                continue
         if grab is not None:
             if grab.closed:
+                if tracker is not None:
+                    time.sleep(0.1)
+                    continue
                 print("[depthcast] ウィンドウが閉じた", flush=True)
                 break
             f = grab.latest()
@@ -271,11 +313,16 @@ def main():
             f = still
         if fixed:
             x, y, w, h = fixed
+        elif box is not None:
+            x, y, w, h = box
+            x, y = max(0, x), max(0, y)
+            w, h = min(w, f.shape[1] - x), min(h, f.shape[0] - y)
         else:
             box = auto.update(f) if grab is not None else None
             x, y, w, h = (0, 0, f.shape[1], f.shape[0]) if box is None else [int(v) for v in box]
         crop = f[y:y + h, x:x + w]
-        if crop.size == 0:
+        if crop.size == 0 or min(crop.shape[:2]) < 32:
+            time.sleep(0.01)
             continue
         s = min(1.0, a.max_color / max(crop.shape[:2]))
         if s < 1:
@@ -293,7 +340,7 @@ def main():
         if now - stat_t >= 2:
             cap = (grab.count - capn0) / (now - stat_t) if grab else 0
             capn0 = grab.count if grab else 0
-            print(f"[depthcast] {n / (now - stat_t):.1f} fps（取り込み {cap:.0f} fps）, 推論 {inf_ms / max(1, n):.1f} ms, 範囲 {x},{y} {w}x{h}, 深度 {d.shape[1]}x{d.shape[0]} 逆深度 {depth.lo:.2f}〜{depth.hi:.2f}", flush=True)
+            print(f"[depthcast] {n / (now - stat_t):.1f} fps（取り込み {cap:.0f} fps）, 推論 {inf_ms / max(1, n):.1f} ms, 範囲 {x},{y} {w}x{h}, 深度 {d.shape[1]}x{d.shape[0]} 逆深度 {depth.lo:.2f}〜{depth.hi:.2f} 強さ {depth.k:.2f}", flush=True)
             stat_t, n, inf_ms = now, 0, 0.0
         if still is not None:
             time.sleep(0.03)

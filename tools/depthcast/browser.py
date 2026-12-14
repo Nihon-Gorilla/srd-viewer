@@ -1,0 +1,247 @@
+"""深度ビューア専用の Chrome を開き、DevTools プロトコル（CDP）で再生中の <video> の位置をもらう。
+
+普段の Chrome は（Chrome 136 以降）既定のプロファイルでリモートデバッグを許さないので、専用のプロファイル
+%LOCALAPPDATA%\\SRDDepth\\chrome で起動する。Instagram・TikTok などへのログインはこの Chrome で一度だけ行う。
+デバッグの口は 127.0.0.1 のみ。
+
+BrowserTracker.poll() は約 0.3 秒ごとに
+  - 前に出ているタブ（document.visibilityState == 'visible'）の中で、再生中で見えている一番大きい動画を探し、
+  - object-fit を考えて実際に絵が出ている矩形（CSS px）を出し、
+  - その Chrome のウィンドウ（取り込み用 hwnd）と、ウィンドウの中の位置（物理ピクセル）に直す。
+"""
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import subprocess
+import threading
+import time
+import urllib.request
+
+import websocket  # websocket-client
+
+PORT = 9333
+PROFILE = os.path.join(os.environ.get("LOCALAPPDATA", "."), "SRDDepth", "chrome")
+CHROME_PATHS = [
+    os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+    os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+    os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+]
+
+FIND_VIDEO_JS = r"""
+(() => {
+  const vw = innerWidth, vh = innerHeight;
+  let best = null, bestScore = 0;
+  for (const v of document.querySelectorAll('video')) {
+    const r = v.getBoundingClientRect();
+    if (r.width < 80 || r.height < 80 || v.readyState < 2 || !v.videoWidth) continue;
+    // object-fit: 実際に絵が出ている所
+    const fit = getComputedStyle(v).objectFit || 'contain';
+    let x = r.left, y = r.top, w = r.width, h = r.height;
+    const ar = v.videoWidth / v.videoHeight;
+    if (fit === 'contain' || fit === 'scale-down' || fit === '') {
+      if (w / h > ar) { const nw = h * ar; x += (w - nw) / 2; w = nw; }
+      else { const nh = w / ar; y += (h - nh) / 2; h = nh; }
+    }
+    // 画面に見えている所だけ
+    const x0 = Math.max(x, 0), y0 = Math.max(y, 0), x1 = Math.min(x + w, vw), y1 = Math.min(y + h, vh);
+    // 半分以上隠れている動画（スクロールで流れていった前後の動画）は選ばない
+    if (x1 - x0 < 120 || y1 - y0 < 120 || (x1 - x0) * (y1 - y0) < 0.5 * w * h) continue;
+    const area = (x1 - x0) * (y1 - y0);
+    const score = area * (v.paused ? 0.1 : 1);
+    if (score > bestScore) { bestScore = score; best = {x: x0, y: y0, w: x1 - x0, h: y1 - y0, paused: v.paused}; }
+  }
+  return {vis: document.visibilityState, focus: document.hasFocus(), title: document.title,
+          dpr: devicePixelRatio, iw: vw, ih: vh, video: best};
+})()
+"""
+
+user32 = ctypes.windll.user32
+dwmapi = ctypes.windll.dwmapi
+
+
+def set_dpi_aware():
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor: 座標はすべて物理ピクセル
+    except Exception:
+        pass
+
+
+def frame_rect(hwnd):
+    """WGC が取り込む範囲（DWM の見えている枠）。"""
+    r = wt.RECT()
+    if dwmapi.DwmGetWindowAttribute(wt.HWND(hwnd), 9, ctypes.byref(r), ctypes.sizeof(r)) != 0:  # DWMWA_EXTENDED_FRAME_BOUNDS
+        user32.GetWindowRect(wt.HWND(hwnd), ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def render_rect(hwnd):
+    """ページが描かれている子ウィンドウ（Chrome_RenderWidgetHostHWND）の画面上の矩形。"""
+    import win32gui
+    found = []
+
+    def cb(h, _):
+        if win32gui.GetClassName(h) == "Chrome_RenderWidgetHostHWND" and win32gui.IsWindowVisible(h):
+            found.append(h)
+    try:
+        win32gui.EnumChildWindows(hwnd, cb, None)
+    except Exception:
+        return None
+    best = None
+    for h in found:
+        l, t, r, b = win32gui.GetWindowRect(h)
+        if best is None or (r - l) * (b - t) > (best[2] - best[0]) * (best[3] - best[1]):
+            best = (l, t, r, b)
+    return best
+
+
+def chrome_windows():
+    import win32gui
+    out = []
+
+    def cb(h, _):
+        if win32gui.IsWindowVisible(h) and win32gui.GetClassName(h) == "Chrome_WidgetWin_1" and win32gui.GetWindowText(h):
+            out.append((h, win32gui.GetWindowText(h)))
+    win32gui.EnumWindows(cb, None)
+    return out
+
+
+def _json(path):
+    with urllib.request.urlopen(f"http://127.0.0.1:{PORT}{path}", timeout=1) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def debug_port_open():
+    try:
+        _json("/json/version")
+        return True
+    except Exception:
+        return False
+
+
+def launch_chrome(url):
+    if debug_port_open():
+        return False
+    exe = next((p for p in CHROME_PATHS if os.path.exists(p)), None)
+    if exe is None:
+        raise RuntimeError("chrome.exe が見つからない")
+    os.makedirs(PROFILE, exist_ok=True)
+    subprocess.Popen([exe, f"--user-data-dir={PROFILE}", f"--remote-debugging-port={PORT}",
+                      "--remote-debugging-address=127.0.0.1", "--no-first-run", "--no-default-browser-check",
+                      # ほかの窓（SRDDepth の全画面など）に隠れても再生・描画を止めない（取り込みは隠れていてもできる）
+                      "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows",
+                      "--disable-renderer-backgrounding",
+                      "--new-window", url], close_fds=True)
+    for _ in range(50):
+        if debug_port_open():
+            return True
+        time.sleep(0.2)
+    raise RuntimeError("Chrome のデバッグの口が開かない")
+
+
+class _Target:
+    def __init__(self, ws_url):
+        self.ws = websocket.create_connection(ws_url, timeout=2, suppress_origin=True)
+        self.n = 0
+
+    def eval(self, expr):
+        self.n += 1
+        self.ws.send(json.dumps({"id": self.n, "method": "Runtime.evaluate",
+                                 "params": {"expression": expr, "returnByValue": True}}))
+        while True:
+            m = json.loads(self.ws.recv())
+            if m.get("id") == self.n:
+                return m.get("result", {}).get("result", {}).get("value")
+
+    def close(self):
+        try:
+            self.ws.close()
+        except Exception:
+            pass
+
+
+class BrowserTracker:
+    """最新の (hwnd, (x, y, w, h) ウィンドウ内の物理ピクセル, 情報) を持つ。見つからない時の rect は None。"""
+
+    def __init__(self, interval=0.3):
+        self.interval = interval
+        self.hwnd = None
+        self.rect = None
+        self.info = {}
+        self._targets = {}
+        self._stop = False
+        self.lock = threading.Lock()
+        threading.Thread(target=self._loop, daemon=True, name="cdp").start()
+
+    def stop(self):
+        self._stop = True
+
+    def latest(self):
+        with self.lock:
+            return self.hwnd, self.rect, dict(self.info)
+
+    def _pages(self):
+        pages = [t for t in _json("/json/list") if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+        alive = {t["id"] for t in pages}
+        for k in list(self._targets):
+            if k not in alive:
+                self._targets.pop(k).close()
+        return pages
+
+    def _eval(self, t):
+        tg = self._targets.get(t["id"])
+        if tg is None:
+            tg = self._targets[t["id"]] = _Target(t["webSocketDebuggerUrl"])
+        try:
+            return tg.eval(FIND_VIDEO_JS)
+        except Exception:
+            self._targets.pop(t["id"], None)
+            tg.close()
+            return None
+
+    def _loop(self):
+        while not self._stop:
+            try:
+                self._poll()
+            except Exception as e:
+                with self.lock:
+                    self.info = {"error": str(e)}
+            time.sleep(self.interval)
+
+    def _poll(self):
+        visible = []
+        for t in self._pages():
+            r = self._eval(t)
+            if r and r.get("vis") == "visible":
+                visible.append(r)
+        if not visible:
+            with self.lock:
+                self.rect, self.info = None, {"error": "見えているタブが無い"}
+            return
+        # 動画のあるタブ、フォーカスのあるタブを優先
+        visible.sort(key=lambda r: (r.get("video") is not None, r.get("focus", False)), reverse=True)
+        r = visible[0]
+        hwnd = None
+        wins = chrome_windows()
+        for h, title in wins:
+            if r.get("title") and title.startswith(r["title"]):
+                hwnd = h
+                break
+        if hwnd is None:
+            with self.lock:
+                self.rect, self.info = None, {"error": "ウィンドウが見つからない", "title": r.get("title")}
+            return
+        rect = None
+        v = r.get("video")
+        rr = render_rect(hwnd)
+        if v and rr:
+            fl, ft, _, _ = frame_rect(hwnd)
+            # ページの CSS px → 物理ピクセル。描画域の幅と innerWidth の比で測る（devicePixelRatio とページの拡大を含む）
+            sx = (rr[2] - rr[0]) / max(1, r["iw"])
+            sy = (rr[3] - rr[1]) / max(1, r["ih"])
+            ox, oy = rr[0] - fl, rr[1] - ft
+            rect = (int(round(ox + v["x"] * sx)), int(round(oy + v["y"] * sy)),
+                    int(round(v["w"] * sx)), int(round(v["h"] * sy)))
+        with self.lock:
+            self.hwnd, self.rect = hwnd, rect
+            self.info = {"title": r.get("title"), "paused": (v or {}).get("paused"), "dpr": r.get("dpr")}
