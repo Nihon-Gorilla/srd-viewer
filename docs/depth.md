@@ -28,6 +28,12 @@ powershell -ExecutionPolicy Bypass -File tools\depthcast\stop.ps1
 キー（SRDDepth の窓）: ↑↓ 立体の強さ、←→ 全体を前後へ、R 既定に戻す。
 ブラウザの操作も SRDDepth の窓からできる: ホイール・PageDown/PageUp・N/B で次/前の動画（ページに ↓↑ キーを送る）、Space で再生/一時停止、M で音を出す（UDP 127.0.0.1:9334 → depthcast → CDP）。設定は `%USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Depth\depth.json`。
 
+## 手元の動画を流す（撮影・デモ用）
+
+`ドキュメント\SRDViewer\Clips` に mp4 を置いて `python tools\depthcast\clips.py --open`（専用 Chrome が起動していること）。
+1 本ずつループし、SRDDepth の窓のホイール・PageDown/Up で次/前。X などに載せるならフリー素材（Pexels は SNS 投稿・加工可、クレジット不要）。
+2026-12-14 に深度が映える 4 本（柵の向こうのプードル、猫のアップ、ハイビスカス、ソファの猫）を Pexels から入れた（リポジトリには入れない）。
+
 ## 作り
 
 - `tools/depthcast/depthcast.py`: 取り込み・推論・共有メモリ。venv は torch（CUDA）、transformers、windows-capture、
