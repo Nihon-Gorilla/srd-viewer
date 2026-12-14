@@ -13,7 +13,7 @@ namespace SRDDepth
     /// マウス: SRD の絵は Unity の主窓ではなく SRD の画面に開いた別の窓に出るので、Input.mousePosition は使えない。
     /// Win32 でカーソルの位置とボタンを読み、この exe の一番大きい窓（SRD の画面）の中で、
     /// 真ん中の縦長の部分（高さ:幅 = 2:1、ELF-MN1 の 1080×2160）を画面の面に対応させる。
-    /// キー 1・2・3 でもサイトを切り替える。-depth-ui を付けるとずっと出す（確認用）。
+    /// キー 1・2・3 でもサイトを切り替える。-depth-ui を付けるとずっと出す、-depth-noui で出さない（確認・撮影用）。
     /// </summary>
     public class DepthUI : MonoBehaviour
     {
@@ -52,13 +52,14 @@ namespace SRDDepth
         float _shownUntil;
         Vector2Int _lastCursor;
         float _alpha;
-        bool _always, _wasDown;
+        bool _always, _never, _wasDown;
 
         static float SlantH => Mathf.Sqrt(DepthSurface.PanelH * DepthSurface.PanelH + DepthSurface.PanelD * DepthSurface.PanelD);
 
         void Start()
         {
             _always = DepthBoot.Has("-depth-ui");
+            _never = DepthBoot.Has("-depth-noui");  // 撮影用
             _font = Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic UI Semibold", "Yu Gothic UI", "Meiryo UI", "Segoe UI", "Arial" }, 64);
             transform.localPosition = new Vector3(0, 0, -0.002f);
             transform.localRotation = Quaternion.identity;
@@ -321,7 +322,7 @@ namespace SRDDepth
             if (pos.HasValue) foreach (var b in _buttons) if (b.r.Contains(pos.Value)) hover = b;
             if ((moved && pos.HasValue) || Input.anyKeyDown) _shownUntil = Mathf.Max(_shownUntil, Time.unscaledTime + 3f);
             if (hover != null) _shownUntil = Mathf.Max(_shownUntil, Time.unscaledTime + 1.5f);
-            var visible = _always || Time.unscaledTime < _shownUntil;
+            var visible = !_never && (_always || Time.unscaledTime < _shownUntil);
             if (click && visible && _alpha > 0.5f && hover != null) { Debug.Log($"[Depth] ボタン {_buttons.IndexOf(hover)}"); hover.act(); }
 
             _alpha = Mathf.MoveTowards(_alpha, visible ? 1 : 0, Time.unscaledDeltaTime * (visible ? 6f : 2.5f));
