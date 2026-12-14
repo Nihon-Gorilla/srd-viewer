@@ -57,6 +57,23 @@ powershell -ExecutionPolicy Bypass -File tools\depthcast\stop.ps1
 | VRAM | 約 300MB |
 | SRDDepth の描画 | Radeon 8060S、60fps 上限 |
 
+## 配布パッケージ
+
+`SRDDepth-<版>-win-x64.zip`（展開して SRDDepth.exe を起動するだけ）。SRDDepth.exe が隣の `depthcast\depthcast.exe` を起動し、終了時に止める。
+
+```powershell
+# 1 回だけ: 深度モデルを ONNX（fp16）に（PyTorch の venv で）
+..\venvs\depth\Scripts\python.exe tools\depthcast\export_onnx.py
+# 配布用の venv: onnxruntime-directml opencv-python-headless numpy windows-capture pywin32 websocket-client pyinstaller
+..\venvs\depthdist\Scripts\python.exe tools\depthcast\package.py 0.1.0   # → depth\Builds\pkg\
+```
+
+- 配布版の深度は ONNX Runtime + DirectML（NVIDIA・AMD・Intel）。PyTorch は入れない。起動時に GPU ごとに測って一番速いものを使う（`-depth-gpu` で固定）。
+- DirectML は入力の大きさが可変だと遅い（130ms）。大きさを固定したセッションを作って使い回す（20ms）。
+- X3 実測（2026-12-14）: DA2 Small fp16 単体で RTX 2070 15ms・Radeon 8060S 20ms。パッケージで動画を流すと 18fps（PyTorch CUDA の開発版は 30fps）。
+- zip 157MB、展開後 355MB（大半は OpenCV と ONNX Runtime）。
+- 同梱のライセンスは package.py が THIRD_PARTY_LICENSES.txt にまとめる（SRD Plugin の BSD-3 と NOTICE、DA2 Small、ONNX Runtime、OpenCV ほか）。
+
 ## ライセンス
 
 Depth Anything V2 **Small は Apache-2.0**。Base / Large は CC-BY-NC-4.0 なので、配布・公開するものには使わない。

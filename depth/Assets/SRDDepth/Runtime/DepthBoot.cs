@@ -23,7 +23,51 @@ namespace SRDDepth
             Application.targetFrameRate = 60;
         }
 
-        void Start() => SceneManager.LoadScene(Has("-depth-preview") ? "DepthPreview" : "Depth");
+        void Start()
+        {
+            StartHelper();
+            SceneManager.LoadScene(Has("-depth-preview") ? "DepthPreview" : "Depth");
+        }
+
+        static System.Diagnostics.Process _helper;
+
+        /// <summary>
+        /// 配布版: exe の隣の depthcast\depthcast.exe（取り込み・深度・専用 Chrome）を起動し、終わる時に止める。
+        /// 開発中（tools\depthcast\start.ps1 で Python 版を動かしている時）は、すでに動いていれば何もしない。
+        /// -depth-url &lt;URL&gt; で最初に開くページ、-depth-gpu &lt;n&gt; で深度に使う GPU（DXGI の順）。
+        /// </summary>
+        static void StartHelper()
+        {
+            if (Has("-depth-nohelper")) return;
+            var dir = System.IO.Path.GetDirectoryName(Application.dataPath);
+            var exe = System.IO.Path.Combine(dir, "depthcast", "depthcast.exe");
+            if (!System.IO.File.Exists(exe)) return;
+            if (System.Diagnostics.Process.GetProcessesByName("depthcast").Length > 0) return;
+            var args = "--url \"" + (Arg("-depth-url") ?? "https://www.tiktok.com/") + "\"";
+            if (Arg("-depth-gpu") != null) args += " --device " + Arg("-depth-gpu");
+            var log = System.IO.Path.Combine(Application.persistentDataPath, "depthcast.log");
+            try
+            {
+                _helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = $"/c \"\"{exe}\" {args} > \"{log}\" 2>&1\"",
+                    WorkingDirectory = System.IO.Path.GetDirectoryName(exe),
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                });
+                Application.quitting += StopHelper;
+                Debug.Log("[Depth] depthcast を起動: " + exe + " " + args);
+            }
+            catch (Exception e) { Debug.LogWarning("[Depth] depthcast を起動できない: " + e.Message); }
+        }
+
+        static void StopHelper()
+        {
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName("depthcast"))
+                try { p.Kill(); } catch { }
+            try { if (_helper != null && !_helper.HasExited) _helper.Kill(); } catch { }
+        }
 
         public static string Arg(string name)
         {

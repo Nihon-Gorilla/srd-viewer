@@ -20,7 +20,6 @@ import time
 
 import cv2
 import numpy as np
-import torch
 
 sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 
@@ -172,42 +171,25 @@ class AutoCrop:
         return self.box
 
 
-class Depth:
-    def __init__(self, short_side=364, fp16=True, dilate=2):
+class _Post:
+    """推論の後: 範囲をそろえる・平らな絵は弱める・手前の輪郭を広げる（numpy、どの推論でも共通）。"""
+
+    def __init__(self, dilate=2):
         self.dilate = dilate
-        from transformers import AutoModelForDepthEstimation
-        self.dev = "cuda" if torch.cuda.is_available() else "cpu"
-        self.dtype = torch.float16 if fp16 and self.dev == "cuda" else torch.float32
-        self.m = AutoModelForDepthEstimation.from_pretrained("depth-anything/Depth-Anything-V2-Small-hf").to(self.dev, self.dtype).eval()
-        self.short = short_side
         self.lo = self.hi = None
         self.k = None
-        self.mean = torch.tensor(MEAN, device=self.dev).view(1, 3, 1, 1)
-        self.std = torch.tensor(STD, device=self.dev).view(1, 3, 1, 1)
         self.prev = None
 
-    def size_for(self, w, h):
-        s = min(self.short / min(w, h), 1008 / max(w, h))  # 長い辺は 1008 まで（共有メモリの深度は 1024 まで）
-        r = lambda v: max(14, int(round(v * s / 14)) * 14)
-        return r(w), r(h)
-
-    @torch.no_grad()
-    def run(self, rgb: np.ndarray, temporal=0.0):
-        h, w = rgb.shape[:2]
-        iw, ih = self.size_for(w, h)
-        # 縮小と正規化は GPU で（縦動画 1080×1920 だと CPU の縮小だけで 10ms 近くかかる）
-        t = torch.from_numpy(np.ascontiguousarray(rgb)).to(self.dev).permute(2, 0, 1)[None].float() / 255.0
-        t = torch.nn.functional.interpolate(t, size=(ih, iw), mode="bilinear", antialias=True, align_corners=False)
-        t = ((t - self.mean) / self.std).to(self.dtype)
-        disp = self.m(pixel_values=t).predicted_depth[0].float()  # 相対の逆深度（大きいほど手前）
-        v = disp.flatten()[::7]
-        q = [v.kthvalue(max(1, int(v.numel() * 0.02))).values.item(), v.kthvalue(int(v.numel() * 0.98)).values.item()]
+    def post(self, disp: np.ndarray, temporal=0.0):
+        v = disp.ravel()[::7]
+        q = np.partition(v, [max(0, int(v.size * 0.02)), int(v.size * 0.98)])
+        q = [float(q[max(0, int(v.size * 0.02))]), float(q[int(v.size * 0.98)])]
         if self.lo is None:
             self.lo, self.hi = q
         else:  # 範囲はゆっくり追う（明るさのような急な変化でちらつかせない）
             self.lo += (q[0] - self.lo) * 0.1
             self.hi += (q[1] - self.hi) * 0.1
-        d = ((disp - self.lo) / max(1e-6, self.hi - self.lo)).clamp(0, 1)
+        d = np.clip((disp - self.lo) / max(1e-6, self.hi - self.lo), 0, 1).astype(np.float32)
         # 奥行きの少ない絵（文字だけ・正面の壁など）は、範囲を広げると無い凹凸が強調されるので弱める。
         # 逆深度の広がり (hi-lo)/hi: 侍の胸像 0.97、白地に文字の広告 0.53（2026-12-13 測定）
         spread = (self.hi - self.lo) / max(1e-6, abs(self.hi))
@@ -217,16 +199,118 @@ class Depth:
         if self.dilate > 0:
             # 手前の物の輪郭を少し外へ広げてからぼかす。輪郭で引き伸ばされる三角形が背景の色になり、
             # 手前の物の色が奥へ引きずられて見えるのを減らす
-            k = 2 * self.dilate + 1
-            t4 = d[None, None]
-            t4 = torch.nn.functional.max_pool2d(t4, k, 1, self.dilate)
-            t4 = torch.nn.functional.avg_pool2d(t4, k, 1, self.dilate, count_include_pad=False)
-            d = t4[0, 0]
-        d = d.cpu().numpy()
+            ks = 2 * self.dilate + 1
+            d = cv2.blur(cv2.dilate(d, np.ones((ks, ks), np.uint8)), (ks, ks))
         if temporal > 0 and self.prev is not None and self.prev.shape == d.shape:
             d = self.prev * temporal + d * (1 - temporal)
         self.prev = d
         return d
+
+    @staticmethod
+    def size_for(short, w, h):
+        s = min(short / min(w, h), 1008 / max(w, h))  # 長い辺は 1008 まで（共有メモリの深度は 1024 まで）
+        r = lambda v: max(14, int(round(v * s / 14)) * 14)
+        return r(w), r(h)
+
+
+class DepthOrt(_Post):
+    """ONNX Runtime + DirectML（NVIDIA・AMD・Intel の GPU）。配布版はこちら。
+    DirectML は入力の大きさが変わると遅い（可変のままだと 130ms、固定すると 20ms）ので、大きさごとにセッションを作って使い回す。"""
+
+    def __init__(self, model, short_side=364, dilate=2, device=0):
+        super().__init__(dilate)
+        import onnxruntime as ort
+        self.ort = ort
+        self.model = model
+        self.short = short_side
+        self.device = device
+        self.sessions = {}
+        if device < 0:
+            self.device = self._pick_device()
+        self.dev = f"DirectML {self.device}"
+        self.dtype = "fp16"
+
+    def _pick_device(self):
+        """GPU が複数ある PC（内蔵＋外付けなど）で、実際に一番速いものを選ぶ（表示や他のアプリが使っている分も込みで測る）。"""
+        import time
+        x = np.zeros((1, 3, 644, 364), np.float16)
+        best, best_ms = 0, None
+        for dev in range(4):
+            try:
+                so = self.ort.SessionOptions()
+                so.add_free_dimension_override_by_name("h", 644)
+                so.add_free_dimension_override_by_name("w", 364)
+                s = self.ort.InferenceSession(self.model, so, providers=[("DmlExecutionProvider", {"device_id": dev})])
+                if "DmlExecutionProvider" not in s.get_providers():
+                    continue
+                for _ in range(2):
+                    s.run(None, {"image": x})
+                t = time.perf_counter()
+                for _ in range(5):
+                    s.run(None, {"image": x})
+                ms = (time.perf_counter() - t) / 5 * 1000
+            except Exception:
+                break  # 番号の GPU が無い
+            print(f"[depthcast] GPU {dev}: {ms:.1f} ms", flush=True)
+            if best_ms is None or ms < best_ms:
+                best, best_ms = dev, ms
+        return best
+
+    def _session(self, iw, ih):
+        key = (iw, ih)
+        if key not in self.sessions:
+            so = self.ort.SessionOptions()
+            so.add_free_dimension_override_by_name("h", ih)
+            so.add_free_dimension_override_by_name("w", iw)
+            self.sessions[key] = self.ort.InferenceSession(self.model, so, providers=[("DmlExecutionProvider", {"device_id": self.device}), "CPUExecutionProvider"])
+            if len(self.sessions) > 6:
+                self.sessions.pop(next(iter(self.sessions)))
+        return self.sessions[key]
+
+    def run(self, rgb: np.ndarray, temporal=0.0):
+        h, w = rgb.shape[:2]
+        iw, ih = self.size_for(self.short, w, h)
+        x = cv2.resize(rgb, (iw, ih), interpolation=cv2.INTER_AREA).astype(np.float32) * (1 / 255.0)
+        x = ((x - MEAN) / STD).transpose(2, 0, 1)[None].astype(np.float16)
+        disp = self._session(iw, ih).run(None, {"image": x})[0][0].astype(np.float32)
+        return self.post(disp, temporal)
+
+
+class Depth(_Post):
+    """PyTorch（CUDA）。開発用。"""
+
+    def __init__(self, short_side=364, fp16=True, dilate=2):
+        super().__init__(dilate)
+        import torch
+        from transformers import AutoModelForDepthEstimation
+        self.torch = torch
+        self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+        self.dtype = torch.float16 if fp16 and self.dev == "cuda" else torch.float32
+        self.m = AutoModelForDepthEstimation.from_pretrained("depth-anything/Depth-Anything-V2-Small-hf").to(self.dev, self.dtype).eval()
+        self.short = short_side
+        self.mean = torch.tensor(MEAN, device=self.dev).view(1, 3, 1, 1)
+        self.std = torch.tensor(STD, device=self.dev).view(1, 3, 1, 1)
+
+    def run(self, rgb: np.ndarray, temporal=0.0):
+        torch = self.torch
+        h, w = rgb.shape[:2]
+        iw, ih = self.size_for(self.short, w, h)
+        with torch.no_grad():
+            # 縮小と正規化は GPU で（縦動画 1080×1920 だと CPU の縮小だけで 10ms 近くかかる）
+            t = torch.from_numpy(np.ascontiguousarray(rgb)).to(self.dev).permute(2, 0, 1)[None].float() / 255.0
+            t = torch.nn.functional.interpolate(t, size=(ih, iw), mode="bilinear", antialias=True, align_corners=False)
+            t = ((t - self.mean) / self.std).to(self.dtype)
+            disp = self.m(pixel_values=t).predicted_depth[0].float().cpu().numpy()
+        return self.post(disp, temporal)
+
+
+def find_model():
+    import os
+    here = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+    for p in (os.path.join(here, "models", "da2s_fp16.onnx"), os.path.join(here, "..", "..", "depth", "Models", "da2s_fp16.onnx")):
+        if os.path.exists(p):
+            return os.path.abspath(p)
+    return None
 
 
 CMD_PORT = 9334
@@ -256,18 +340,32 @@ def main():
     ap.add_argument("--crop", help="x,y,w,h（ウィンドウ内のピクセル）。既定は自動")
     ap.add_argument("--image", help="1 枚の画像を流す（確認用）")
     ap.add_argument("--size", type=int, default=364, help="推論の短辺（14 の倍数に丸める）")
-    ap.add_argument("--fp32", action="store_true")
+    ap.add_argument("--fp32", action="store_true", help="torch のみ")
+    ap.add_argument("--backend", choices=["auto", "ort", "torch"], default="auto", help="auto: ONNX のモデルがあれば ONNX Runtime + DirectML")
+    ap.add_argument("--model", help="ONNX のモデル（既定: exe / スクリプトの隣の models/da2s_fp16.onnx）")
+    ap.add_argument("--device", type=int, default=-1, help="DirectML の GPU 番号（DXGI の順）。既定は測って一番速いもの")
     ap.add_argument("--dilate", type=int, default=2, help="手前の輪郭を広げる画素数（深度の解像度で）。0 でしない")
     ap.add_argument("--temporal", type=float, default=0.0, help="前の深度を混ぜる割合 0〜0.9（ちらつき対策、動きは遅れる）")
     ap.add_argument("--max-color", type=int, default=1920, help="色の長辺の上限")
     ap.add_argument("--dump", help="終わる時の 1 組を png に書き出す（確認用、拡張子なしの名前）")
     ap.add_argument("--seconds", type=float, default=0, help="この秒数で終わる（測定用）")
     a = ap.parse_args()
+    for f in (sys.stdout, sys.stderr):  # ログはファイルへ。ページのタイトルの絵文字などで落ちないように
+        try:
+            f.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     import browser
     browser.set_dpi_aware()
 
     shm = Shm()
-    depth = Depth(a.size, not a.fp32, a.dilate)
+    model = a.model or find_model()
+    if a.backend == "torch" or (a.backend == "auto" and model is None):
+        depth = Depth(a.size, not a.fp32, a.dilate)
+    else:
+        if model is None:
+            sys.exit("ONNX のモデルが見つからない（models/da2s_fp16.onnx）")
+        depth = DepthOrt(model, a.size, a.dilate, a.device)
     print(f"[depthcast] model on {depth.dev} {depth.dtype}, shm={SHM_NAME}", flush=True)
 
     grab = None

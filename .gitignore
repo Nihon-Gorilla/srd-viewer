@@ -66,3 +66,6 @@ depth/Assets/Shared/Calibration
 depth/Assets/Shared/Calibration.meta
 depth/Assets/Scenes/
 depth/Assets/Scenes.meta
+
+# 深度モデル（tools/depthcast/export_onnx.py で作る。50MB）
+depth/Models/
