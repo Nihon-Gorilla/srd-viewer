@@ -43,6 +43,8 @@ DISMISS_JS = r"""
 })()
 """
 
+SOUND_JS = "(() => { let n = 0; for (const v of document.querySelectorAll('video')) if (v.muted !== %s) { v.muted = %s; if (!v.muted && v.volume === 0) v.volume = 1; n++; } return n; })()"
+
 FIND_VIDEO_JS = r"""
 (() => {
   const vw = innerWidth, vh = innerHeight;
@@ -212,6 +214,10 @@ class BrowserTracker:
     def command(self, cmd):
         """SRDDepth の窓からの操作をページへ送る。next / prev: ↓↑ キー（次/前の動画）、
         toggle: 再生と一時停止、unmute: 音を出す、open <URL>: 前のタブでページを開く、clips: 手元の動画（clips.py）。"""
+        if cmd in ("unmute", "sound on", "sound off"):
+            # 音の有り無しは覚えておき、見回りのたび（0.3 秒ごと）にかけ直す（TikTok・Shorts は次の動画を消音で始める）
+            self.sound = cmd != "sound off"
+            return
         if cmd == "clips" or cmd.startswith("open "):
             if cmd == "clips":
                 import clips
@@ -240,9 +246,9 @@ class BrowserTracker:
             k, vk = ("ArrowDown", 40) if cmd == "next" else ("ArrowUp", 38)
             for t in ("rawKeyDown", "keyUp"):
                 tg.call("Input.dispatchKeyEvent", {"type": t, "key": k, "code": k, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk})
-        elif cmd in ("toggle", "unmute"):
-            js = TOGGLE_JS if cmd == "toggle" else "(() => { for (const v of document.querySelectorAll('video')) v.muted = false; })()"
-            tg.eval(js)
+        elif cmd == "toggle":
+            tg.eval(TOGGLE_JS)
+
 
     def latest(self):
         with self.lock:
@@ -265,6 +271,9 @@ class BrowserTracker:
                 self._dismiss_at = time.monotonic() + 1.0
                 if tg.eval(DISMISS_JS):
                     print("[depthcast] ページの窓を閉じた", flush=True)
+            if getattr(self, "sound", None) is not None:
+                m = "false" if self.sound else "true"
+                tg.eval(SOUND_JS % (m, m))
             return tg.eval(FIND_VIDEO_JS)
         except Exception:
             self._targets.pop(t["id"], None)

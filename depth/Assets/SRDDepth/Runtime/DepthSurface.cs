@@ -29,6 +29,7 @@ namespace SRDDepth
             public float farCm = 2.5f;    // 一番奥（画面より奥へ）
             public float shiftCm = 0f;    // 全体を奥へ
             public float fill = 0.97f;    // 画面に対する大きさ
+            public bool sound = false;     // 音を出す（DepthUI の音のボタン・M キー）
             public string site = "tiktok"; // 最後に開いたサイト（DepthUI.Sites の key）。次の起動はここから
         }
 
@@ -41,6 +42,7 @@ namespace SRDDepth
         }
 
         public string Site { get => _cfg.site; set { _cfg.site = value; Save(); } }
+        public bool Sound { get => _cfg.sound; set { _cfg.sound = value; Save(); Send(value ? "sound on" : "sound off"); } }
         /// <summary>立体の強さ（既定を 1 とする）</summary>
         public float Strength => _cfg.nearCm / new Config().nearCm;
 
@@ -129,8 +131,16 @@ namespace SRDDepth
             _mf.sharedMesh = m;
         }
 
+        float _soundAt = 3f;
+
         void Update()
         {
+            // depthcast は音の設定を知らないので、起動してしばらくは時々送る（depthcast の起動を待つ）
+            if (_soundAt > 0 && Time.unscaledTime >= _soundAt)
+            {
+                Send(_cfg.sound ? "sound on" : "sound off");
+                _soundAt = Time.unscaledTime < 30f ? Time.unscaledTime + 3f : -1;
+            }
             if (_reader.Poll())
             {
                 var c = _reader.Color;
@@ -176,7 +186,7 @@ namespace SRDDepth
             if (Input.GetKeyDown(KeyCode.PageDown) || Input.GetKeyDown(KeyCode.N)) Send("next");
             if (Input.GetKeyDown(KeyCode.PageUp) || Input.GetKeyDown(KeyCode.B)) Send("prev");
             if (Input.GetKeyDown(KeyCode.Space)) Send("toggle");
-            if (Input.GetKeyDown(KeyCode.M)) Send("unmute");
+            if (Input.GetKeyDown(KeyCode.M)) Sound = !Sound;
             if (Input.GetKeyDown(KeyCode.UpArrow)) Stronger(true);
             if (Input.GetKeyDown(KeyCode.DownArrow)) Stronger(false);
             if (Input.GetKeyDown(KeyCode.LeftArrow)) { _cfg.shiftCm -= 0.25f; Save(); }

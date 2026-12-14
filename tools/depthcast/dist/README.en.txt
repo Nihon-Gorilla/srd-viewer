@@ -23,7 +23,7 @@ Controls (in the SRDDepth window)
   1 / 2 / 3                         TikTok / Shorts / local videos
   Wheel / PageDown, PageUp / N, B   next / previous video
   Space                             play / pause
-  M                                 unmute
+  M                                 sound on / off (kept across videos)
   Up / Down                         depth strength
   Left / Right                      move everything back / forward
   R                                 reset depth settings

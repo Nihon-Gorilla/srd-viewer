@@ -42,6 +42,8 @@ namespace SRDDepth
         }
 
         readonly List<Button> _buttons = new List<Button>();
+        readonly List<Material> _arcs = new List<Material>(), _cross = new List<Material>();
+        Button _soundBtn;
         readonly List<Material> _textMats = new List<Material>();
         Font _font;
         Material _panel, _segTrack, _divider;
@@ -94,8 +96,9 @@ namespace SRDDepth
             var next = NewButton(Circle(x, rowY, d), () => surface.Send("next"), null, d / 2 * mm);
             Icon(next, Triangle(new Vector2(x, rowY - 0.5f * mm), 3.2f * mm, false));
             x += 7.6f * mm;
-            var snd = NewButton(Circle(x, rowY, d), () => surface.Send("unmute"), null, d / 2 * mm);
+            var snd = NewButton(Circle(x, rowY, d), () => surface.Sound = !surface.Sound, null, d / 2 * mm);
             Speaker(snd, new Vector2(x - 0.4f * mm, rowY));
+            _soundBtn = snd;
 
             _divider = Shape("Divider", RoundRect(new Vector2(0.25f * mm, 5 * mm), 0.12f * mm), new Vector2(x + 4.8f * mm, rowY), new Color(1, 1, 1, 0.18f), 1);
 
@@ -185,6 +188,13 @@ namespace SRDDepth
         {
             Icon(b, (Poly(new Vector2(-1.6f * mm, -0.7f * mm), new Vector2(-1.6f * mm, 0.7f * mm), new Vector2(-0.6f * mm, 0.7f * mm),
                           new Vector2(0.6f * mm, 1.6f * mm), new Vector2(0.6f * mm, -1.6f * mm), new Vector2(-0.6f * mm, -0.7f * mm)), c));
+            // 消音の時の ×
+            var xc = c + new Vector2(2.1f * mm, 0);
+            for (var k = 0; k < 2; k++)
+            {
+                var dir = new Vector2(1, k == 0 ? 1 : -1).normalized * 1.1f * mm; var n = new Vector2(-dir.y, dir.x).normalized * 0.22f * mm;
+                _cross.Add(Shape("Cross", Poly(-dir - n, -dir + n, dir + n, dir - n), xc, Color.white, 3));
+            }
             for (var k = 0; k < 2; k++)  // 音の弧
             {
                 var r = (1.4f + k * 1.0f) * mm;
@@ -193,7 +203,7 @@ namespace SRDDepth
                 for (var i = 0; i < 6; i++)
                 {
                     var p0 = pts[i]; var p1 = pts[i + 1]; var n0 = p0.normalized * 0.22f * mm; var n1 = p1.normalized * 0.22f * mm;
-                    Icon(b, (Poly(p0 - n0, p0 + n0, p1 + n1, p1 - n1), c + new Vector2(0.6f * mm, 0)));
+                    _arcs.Add(Shape("Arc", Poly(p0 - n0, p0 + n0, p1 + n1, p1 - n1), c + new Vector2(0.6f * mm, 0), Color.white, 3));
                 }
             }
         }
@@ -331,6 +341,10 @@ namespace SRDDepth
                 foreach (var m in b.fg) m.color = fg;
                 if (b.text != null) b.text.color = fg;
             }
+            // 音: 出ている時は弧、消音の時は ×
+            var sc = _soundBtn.fg.Count > 0 ? _soundBtn.fg[0].color : new Color(1, 1, 1, a);
+            foreach (var m in _arcs) m.color = surface.Sound ? sc : Color.clear;
+            foreach (var m in _cross) m.color = surface.Sound ? Color.clear : sc;
             // 強さ 1 で 3 つ、×1.2 ごとに 1 つ増減
             var lit = Mathf.Clamp(Mathf.RoundToInt(3 + Mathf.Log(surface.Strength) / Mathf.Log(1.2f)), 0, 5);
             for (var i = 0; i < _dots.Count; i++) _dots[i].color = i < lit ? new Color(Accent.r, Accent.g, Accent.b, a) : new Color(1, 1, 1, 0.22f * a);
