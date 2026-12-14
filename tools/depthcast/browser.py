@@ -29,6 +29,20 @@ CHROME_PATHS = [
     os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
 ]
 
+# ログインしていない時に出る窓（TikTok の「ログイン」「何を見たいですか？」など）を閉じる。
+# 開いたままだと ↓↑ キーが窓に取られて次の動画へ行けず、SRDDepth の窓からは閉じる手段が無い
+DISMISS_JS = r"""
+(() => {
+  let n = 0;
+  const sel = '[class*=CloseButton], [data-e2e*=close], [aria-label=閉じる], [aria-label=Close], [aria-label=close]';
+  for (const m of document.querySelectorAll('[class*=ModalContainer], [role=dialog], tp-yt-paper-dialog, ytd-popup-container')) {
+    const b = m.querySelector(sel);
+    if (b && b.getClientRects().length) { b.click(); n++; }
+  }
+  return n;
+})()
+"""
+
 FIND_VIDEO_JS = r"""
 (() => {
   const vw = innerWidth, vh = innerHeight;
@@ -247,6 +261,10 @@ class BrowserTracker:
         if tg is None:
             tg = self._targets[t["id"]] = _Target(t["webSocketDebuggerUrl"])
         try:
+            if time.monotonic() >= getattr(self, "_dismiss_at", 0):
+                self._dismiss_at = time.monotonic() + 1.0
+                if tg.eval(DISMISS_JS):
+                    print("[depthcast] ページの窓を閉じた", flush=True)
             return tg.eval(FIND_VIDEO_JS)
         except Exception:
             self._targets.pop(t["id"], None)
