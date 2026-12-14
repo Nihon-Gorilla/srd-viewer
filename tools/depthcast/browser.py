@@ -16,6 +16,7 @@ import os
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 import websocket  # websocket-client
@@ -51,7 +52,7 @@ FIND_VIDEO_JS = r"""
     const score = area * (v.paused ? 0.1 : 1);
     if (score > bestScore) { bestScore = score; best = {x: x0, y: y0, w: x1 - x0, h: y1 - y0, paused: v.paused}; }
   }
-  return {vis: document.visibilityState, focus: document.hasFocus(), title: document.title,
+  return {vis: document.visibilityState, focus: document.hasFocus(), title: document.title, url: location.href,
           dpr: devicePixelRatio, iw: vw, ih: vh, video: best};
 })()
 """
@@ -260,8 +261,10 @@ class BrowserTracker:
         r = visible[0]
         hwnd = None
         wins = chrome_windows()
+        # 窓のタイトルはページのタイトル。動画ファイルを直接開いた時など、タイトルが空ならファイル名になる
+        name = r.get("title") or urllib.parse.unquote((r.get("url") or "").split("?")[0].rstrip("/").rsplit("/", 1)[-1])
         for h, title in wins:
-            if r.get("title") and title.startswith(r["title"]):
+            if name and title.startswith(name):
                 hwnd = h
                 break
         if hwnd is None:
