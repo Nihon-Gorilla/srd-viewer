@@ -56,6 +56,18 @@ FIND_VIDEO_JS = r"""
 })()
 """
 
+TOGGLE_JS = r"""
+(() => {
+  let best = null, ba = 0;
+  for (const v of document.querySelectorAll('video')) {
+    const r = v.getBoundingClientRect();
+    const a = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+    if (a > ba) { ba = a; best = v; }
+  }
+  if (best) { if (best.paused) best.play(); else best.pause(); }
+})()
+"""
+
 user32 = ctypes.windll.user32
 dwmapi = ctypes.windll.dwmapi
 
@@ -143,15 +155,19 @@ class _Target:
     def __init__(self, ws_url):
         self.ws = websocket.create_connection(ws_url, timeout=2, suppress_origin=True)
         self.n = 0
+        self.lock = threading.Lock()
+
+    def call(self, method, params):
+        with self.lock:
+            self.n += 1
+            self.ws.send(json.dumps({"id": self.n, "method": method, "params": params}))
+            while True:
+                m = json.loads(self.ws.recv())
+                if m.get("id") == self.n:
+                    return m.get("result", {})
 
     def eval(self, expr):
-        self.n += 1
-        self.ws.send(json.dumps({"id": self.n, "method": "Runtime.evaluate",
-                                 "params": {"expression": expr, "returnByValue": True}}))
-        while True:
-            m = json.loads(self.ws.recv())
-            if m.get("id") == self.n:
-                return m.get("result", {}).get("result", {}).get("value")
+        return self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True}).get("result", {}).get("value")
 
     def close(self):
         try:
@@ -175,6 +191,26 @@ class BrowserTracker:
 
     def stop(self):
         self._stop = True
+
+    def command(self, cmd):
+        """SRDDepth の窓からの操作をページへ送る。next / prev: ↓↑ キー（次/前の動画）、
+        toggle: 再生と一時停止、unmute: 音を出す。"""
+        with self.lock:
+            cur = getattr(self, "_cur", None)
+        if not cur:
+            return
+        tid, v, iw, ih = cur
+        tg = self._targets.get(tid)
+        if tg is None:
+            return
+        if cmd in ("next", "prev"):
+            # ↓↑ キー（YouTube Shorts・TikTok・Instagram のリールは ↓ で次の動画。CDP のホイールでは Shorts が動かなかった）
+            k, vk = ("ArrowDown", 40) if cmd == "next" else ("ArrowUp", 38)
+            for t in ("rawKeyDown", "keyUp"):
+                tg.call("Input.dispatchKeyEvent", {"type": t, "key": k, "code": k, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk})
+        elif cmd in ("toggle", "unmute"):
+            js = TOGGLE_JS if cmd == "toggle" else "(() => { for (const v of document.querySelectorAll('video')) v.muted = false; })()"
+            tg.eval(js)
 
     def latest(self):
         with self.lock:
@@ -213,6 +249,7 @@ class BrowserTracker:
         for t in self._pages():
             r = self._eval(t)
             if r and r.get("vis") == "visible":
+                r["_id"] = t["id"]
                 visible.append(r)
         if not visible:
             with self.lock:
@@ -244,4 +281,5 @@ class BrowserTracker:
                     int(round(v["w"] * sx)), int(round(v["h"] * sy)))
         with self.lock:
             self.hwnd, self.rect = hwnd, rect
+            self._cur = (r["_id"], v, r.get("iw"), r.get("ih"))
             self.info = {"title": r.get("title"), "paused": (v or {}).get("paused"), "dpr": r.get("dpr")}

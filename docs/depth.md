@@ -25,7 +25,8 @@ powershell -ExecutionPolicy Bypass -File tools\depthcast\stop.ps1
 - SRD は同時に 1 アプリしか動かない。Riko.exe・SRDMaps.exe を止めてから起動する（start.ps1 は動いていれば止まる）。
 - `-Preview` で SRD に接続しない確認用の窓。
 
-キー（SRDDepth の窓）: ↑↓ 立体の強さ、←→ 全体を前後へ、R 既定に戻す。設定は `%USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Depth\depth.json`。
+キー（SRDDepth の窓）: ↑↓ 立体の強さ、←→ 全体を前後へ、R 既定に戻す。
+ブラウザの操作も SRDDepth の窓からできる: ホイール・PageDown/PageUp・N/B で次/前の動画（ページに ↓↑ キーを送る）、Space で再生/一時停止、M で音を出す（UDP 127.0.0.1:9334 → depthcast → CDP）。設定は `%USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Depth\depth.json`。
 
 ## 作り
 

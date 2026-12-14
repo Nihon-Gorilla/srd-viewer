@@ -9,7 +9,7 @@ namespace SRDDepth
     /// 取り込んだ動画を、深度で凹凸をつけた板として ELF-MN1 の画面の面に置く。
     /// 置き方: SRD の Prefab の座標（画面の下辺の中心が原点、画面は高さ 12.33cm・奥行き 5.75cm で 25° 奥へ倒れている）で、
     /// 画面の中心に、画面に沿って置く。板の z（+ が奥）を深度で動かす（シェーダー SRDDepth/DepthSurface）。
-    /// キー: ↑↓ 立体の強さ、←→ 前後の位置、R 既定に戻す。設定は persistentDataPath/depth.json。
+    /// キー: ↑↓ 立体の強さ、←→ 前後の位置、R 既定に戻す。ホイール・PageDown/Up・N/B 次/前の動画、Space 再生/一時停止、M 音。設定は persistentDataPath/depth.json。
     /// </summary>
     public class DepthSurface : MonoBehaviour
     {
@@ -120,8 +120,30 @@ namespace SRDDepth
             }
         }
 
+        System.Net.Sockets.UdpClient _udp;
+        float _wheelAt;
+
+        /// <summary>ブラウザの操作を depthcast.py（127.0.0.1:9334）へ送る。</summary>
+        void Send(string cmd)
+        {
+            try
+            {
+                _udp ??= new System.Net.Sockets.UdpClient();
+                var b = System.Text.Encoding.ASCII.GetBytes(cmd);
+                _udp.Send(b, b.Length, "127.0.0.1", 9334);
+            }
+            catch (Exception e) { Debug.LogWarning(e.Message); }
+        }
+
         void Keys()
         {
+            // ブラウザ: ホイール・PageDown/PageUp・N/B で次/前の動画、Space で再生/一時停止、M で音を出す
+            var wheel = Input.mouseScrollDelta.y;
+            if (wheel != 0 && Time.unscaledTime >= _wheelAt) { Send(wheel < 0 ? "next" : "prev"); _wheelAt = Time.unscaledTime + 0.5f; }
+            if (Input.GetKeyDown(KeyCode.PageDown) || Input.GetKeyDown(KeyCode.N)) Send("next");
+            if (Input.GetKeyDown(KeyCode.PageUp) || Input.GetKeyDown(KeyCode.B)) Send("prev");
+            if (Input.GetKeyDown(KeyCode.Space)) Send("toggle");
+            if (Input.GetKeyDown(KeyCode.M)) Send("unmute");
             var changed = false;
             if (Input.GetKeyDown(KeyCode.UpArrow)) { _cfg.nearCm *= 1.2f; _cfg.farCm *= 1.2f; changed = true; }
             if (Input.GetKeyDown(KeyCode.DownArrow)) { _cfg.nearCm /= 1.2f; _cfg.farCm /= 1.2f; changed = true; }
@@ -133,6 +155,6 @@ namespace SRDDepth
             try { File.WriteAllText(CfgPath, JsonUtility.ToJson(_cfg, true)); } catch (Exception e) { Debug.LogWarning(e); }
         }
 
-        void OnDestroy() => _reader?.Dispose();
+        void OnDestroy() { _reader?.Dispose(); _udp?.Close(); }
     }
 }

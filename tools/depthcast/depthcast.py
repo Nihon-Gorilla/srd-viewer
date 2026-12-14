@@ -229,6 +229,26 @@ class Depth:
         return d
 
 
+CMD_PORT = 9334
+
+
+def start_command_listener(tracker):
+    """SRDDepth.exe（ホイール・PageUp/Down・Space・M）からの UDP（127.0.0.1:9334、"next" など）を受けてページへ送る。"""
+    import socket
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", CMD_PORT))
+
+    def loop():
+        while True:
+            try:
+                cmd = sock.recv(64).decode("ascii", "ignore").strip()
+                tracker.command(cmd)
+                print(f"[depthcast] 操作: {cmd}", flush=True)
+            except Exception as e:
+                print(f"[depthcast] 操作の失敗: {e}", flush=True)
+    threading.Thread(target=loop, daemon=True, name="cmd").start()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="https://www.tiktok.com/", help="専用 Chrome で最初に開くページ（既定のモード）")
@@ -271,6 +291,7 @@ def main():
         else:
             print("[depthcast] 起動中の専用 Chrome を使う", flush=True)
         tracker = browser.BrowserTracker()
+        start_command_listener(tracker)
 
     fixed = tuple(int(v) for v in a.crop.split(",")) if a.crop else None
     auto = AutoCrop()
