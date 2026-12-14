@@ -210,8 +210,8 @@ class BrowserTracker:
                 return
             tg = self._targets.get(pages[0]["id"]) or _Target(pages[0]["webSocketDebuggerUrl"])
             self._targets.setdefault(pages[0]["id"], tg)
+            # Page.bringToFront は使わない: Chrome の窓が SRDDepth の上に出て、ELF-MN1 がページ（Shorts だと白）で覆われる
             tg.call("Page.navigate", {"url": url})
-            tg.call("Page.bringToFront", {})
             return
         with self.lock:
             cur = getattr(self, "_cur", None)

@@ -21,7 +21,11 @@ namespace SRDDepth
             SRDViewer.Calibration.SrdTuner.ShowPanelAtStart = false;
             // VSync はオフ（SRD の推奨）。動画は 30fps 前後なので 60 で十分。上限なしだと Radeon で 800fps 回り、同じ GPU の LLM の邪魔になる
             Application.targetFrameRate = 60;
+            // 描画が一時的に遅れても、Windows に「応答なし」の白い偽の窓へ差し替えさせない（地図ビューアと同じ対策）
+            try { DisableProcessWindowsGhosting(); } catch (Exception e) { Debug.LogWarning(e.Message); }
         }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void DisableProcessWindowsGhosting();
 
         void Start()
         {
