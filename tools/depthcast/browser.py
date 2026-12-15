@@ -148,7 +148,51 @@ def debug_port_open():
         return False
 
 
+def _port_owner():
+    """9333 で待ち受けているプロセスの PID（見つからなければ None）。"""
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True,
+                             creationflags=0x08000000).stdout
+    except Exception:
+        return None
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 5 and f[1].endswith(f":{PORT}") and f[3].upper() == "LISTENING":
+            return int(f[4])
+    return None
+
+
+def _session_of(pid):
+    import ctypes
+    sid = ctypes.c_ulong()
+    return sid.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(sid)) else None
+
+
+def _drop_hidden_chrome():
+    """専用 Chrome が別のセッション（画面の無いところ）に残っていたら止める。
+    リモート操作やサービスから起動されたものが残ると、窓が見えず真っ黒になるため。"""
+    pid = _port_owner()
+    if pid is None:
+        return False
+    mine, theirs = _session_of(os.getpid()), _session_of(pid)
+    if theirs == mine:  # 取れない（None）のは別セッションか権限違い。止めて作り直す
+        return False
+    print(f"[depthcast] 別のセッション（{theirs if theirs is not None else '不明'}）に残っていた専用 Chrome を止める", flush=True)
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, creationflags=0x08000000)
+    for _ in range(25):
+        if not debug_port_open():
+            time.sleep(1.0)  # プロファイルのロックが外れるのを待つ
+            return True
+        time.sleep(0.2)
+    # 権限が違って止められない（管理者や SSH から起動されたもの）。別の口と別のプロファイルで起動し直す
+    global PORT, PROFILE
+    PORT, PROFILE = PORT + 10, PROFILE + "-alt"
+    print(f"[depthcast] 止められないので、別の口 {PORT} とプロファイル {PROFILE} を使う", flush=True)
+    return True
+
+
 def launch_chrome(url):
+    _drop_hidden_chrome()
     if debug_port_open():
         return False
     exe = next((p for p in CHROME_PATHS if os.path.exists(p)), None)
