@@ -11,12 +11,12 @@ Unity も人の操作も要らず、台本の JSON 1 つから無人で完走す
         → train_expr.py（同じ粒で目の表情を学習）→ render_video.py <台本.json>
 ```
 
-作業フォルダ（`src.png`・`face.json`・台本を置く所）で実行する。`orbit.py` / `edit.py` は ComfyUI_p312 の venv、
+作業フォルダ（`src.png`・`face.json`・台本を置く所）で実行する。`orbit.py` / `edit.py` は ComfyUI の venv、
 ほかは WSL の gsplat の入った環境（composite.py は cv2 4 系のある stdgen 環境）。
 
 ## 手順と確かめること
 
-1. `orbit.py <名前> <x0,y0,x1,y1> 544 960 MiniMax_H3_360Orbit_022_no_music 43 [絵]` で周回（ComfyUI は COMFY_URL、既定 8189）。
+1. `orbit.py <名前> <x0,y0,x1,y1> 544 960 MiniMax_H3_360Orbit_022_no_music 43 [絵]` で周回（ComfyUI は COMFY_URL、既定 8189。ComfyUI のフォルダは環境変数 COMFY_ROOT）。
    - 768×960 は 1 ステップ 12 分を超えて実用にならない。顔を細かくしたい時は解像度ではなく切り出しを頭〜胸に狭める
      （侍: 顔の幅 120 px → 約 260 px、正面側のコマの画質 21〜26 → 26〜28 dB）。
    - 周回の生成と GS の学習を同時に流さない（両方 10 倍以上遅くなる）。周回は 1 本ごとに ComfyUI を起動し直して閉じる。

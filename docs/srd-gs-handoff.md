@@ -50,7 +50,7 @@ SRD 向けに気をつけること:
 | live3d-gs の clone | `<作業フォルダ>\live3d-gs`（読むだけ。変更・push しない） |
 | sample01 の入力 | `%USERPROFILE%\Downloads\sample01\bust_input\`（sample01.ply とリグ 2 つ） |
 
-`unity/Packages/manifest.json` は live3d-gs の 2 パッケージを `file:<作業フォルダ>/live3d-gs/...` で読む（メイン PC の `<作業フォルダ>\live3d-gs` と同じ場所）。
+メニュー **SRDViewer > Live3D を使えるようにする** で、live3d-gs の 2 パッケージを手元の clone（srd-viewer の隣か `LIVE3D_GS_DIR`）から読むようにする。
 
 1 コマンドで、取り込み・シーン作成・書き出しまでできる（`Assets/SRDViewer/Splat/Editor/BustSceneBuild.cs`）:
 

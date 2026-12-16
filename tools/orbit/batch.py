@@ -1,7 +1,7 @@
 """フォルダの周回動画をまとめて GS（.ply）にする。webui.py からも使う。
 
     python tools/orbit/batch.py <動画のフォルダ> [--work <作業フォルダ>] [--splats <ply の置き場>]
-    python tools/orbit/batch.py <srd-viewer>/data/orbit --splats <srd-viewer>/data/splats
+    python tools/orbit/batch.py data/orbit --splats data/splats
 
 1 本ごとに prepare.py（背景抜き・カメラ・重なった周回を外す）→ train_gs.py（gsplat）を回し、
 <splats>/<動画の名前>.ply と確認画像 <splats>/<動画の名前>.png を置く。できている ply は飛ばす（--force でやり直す）。

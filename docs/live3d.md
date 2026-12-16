@@ -4,7 +4,7 @@ GS（周回動画から作った .ply）のキャラクターを、VRM に変換
 本体は別リポジトリ [live3d-gs](https://github.com/Nihon-Gorilla/live3d-gs)（リグを作るツール、粒を動かせるようにした GS の描画パッケージ、Live3DRig）。
 
 1. Unity でメニュー **SRDViewer > Live3D を使えるようにする**。GS の描画パッケージが live3d-gs の版に差し替わり、Live3D が入る。
-   リポジトリが非公開の間は、PC の git に GitHub のログインが要る。だめなら live3d-gs を `<作業フォルダ>\live3d-gs` に clone すると、そちらを使う。
+   リポジトリが非公開の間は、PC の git に GitHub のログインが要る。だめなら live3d-gs を srd-viewer と同じフォルダに clone するか、その場所を環境変数 `LIVE3D_GS_DIR` に入れると、そちらを使う。
 2. リグを `Assets/StreamingAssets/Live3D/<GS の asset の名前>.l3d.json`（と `.l3d.bin.gz`）に置く。
    022 の分（`022_orbit_00001_`）は入れてある。ほかの GS は live3d-gs の `tools/live3d_rig.py` で作る。
 3. 再生して N / P でその GS を選ぶと、`Live3DAvatar` がリグを付け、アバターの状態（考える・うなずく・眠る など）と声に合わせて動く。

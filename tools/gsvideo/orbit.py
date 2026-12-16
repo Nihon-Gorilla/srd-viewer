@@ -16,7 +16,8 @@ from pathlib import Path
 
 from PIL import Image
 
-ROOT = Path(r"<ComfyUI>")
+# ComfyUI の入っているフォルダ（input / output / user が並ぶ所）。環境変数 COMFY_ROOT で渡す
+ROOT = Path(os.environ.get("COMFY_ROOT", "ComfyUI"))
 HERE = Path.cwd()
 SRC = Path(__import__("os").environ.get("GSV_SRC", "src.png"))
 URL = os.environ.get("COMFY_URL", "http://127.0.0.1:8188")

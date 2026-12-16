@@ -7,7 +7,7 @@ AI ごとのミニキャラがリコの足元まで歩いてきて読み上げ�
     python elf.py --from muse --ask "どれにする？" --options 赤,青,緑     # 選ぶ。選んだものを表示
     python elf.py --from muse --ask "お昼なに食べたい？"                  # 自由な返事（聞き取った文）
 
-別の PC からは X3 に ssh して実行する（Riko.exe の口は X3 の localhost だけで待っている）:
+別の PC からは ELF-MN1 をつないだ PC に ssh して実行する（Riko.exe の口はその PC の localhost だけで待っている）:
     ssh <SRD の PC> python <srd-viewer>/tools/avatar/elf.py --from muse --confirm "…"
 
 Python から:  from elf import notify;  r = notify("muse", "push していい？", kind="confirm", wait=90)  →  r["status"], r["choice"], r["index"]

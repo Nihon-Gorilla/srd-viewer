@@ -65,7 +65,7 @@ curl localhost:8096/api/agent                        # AI ごとの設定と、�
 | `timeout` | 返事を待つ秒数（5〜600、既定 90） |
 | `status` | `queued` → `speaking` → `listening` → `answered` / `timeout` / `cancelled` |
 
-口は localhost だけで待っている（ほかのサイトのページからの要求も断る）。別の PC の AI は X3 に ssh して `elf.py` を実行する。
+口は localhost だけで待っている（ほかのサイトのページからの要求も断る）。別の PC の AI は ELF-MN1 をつないだ PC（以下 SRD の PC）に ssh して `elf.py` を実行する。
 
 ## コマンド（elf.py）
 
@@ -85,16 +85,16 @@ Python からは `from elf import notify; r = notify("muse", "push していい�
 | 道具 | 内容 |
 |---|---|
 | `elf` | text・kind（info / confirm / ask）・options・wait_s。確認・質問は返事（`{"answer","index","heard"}`）が返るまで待つ。返事が無ければ `no answer` |
-| `elf_character` | 引数なしで今の姿と声。name・color（#RRGGBB）・shape（tako / slime）・speaker（VOICEVOX の id）・speed・pitch・side（left / right）・model（X3 にある .vrm の絶対パス、空で元の形）・height（VRM の背、0.012〜0.035 m）で変える。agents.json に保存され、次に呼ばれた時から使う |
+| `elf_character` | 引数なしで今の姿と声。name・color（#RRGGBB）・shape（tako / slime）・speaker（VOICEVOX の id）・speed・pitch・side（left / right）・model（SRD の PC にある .vrm の絶対パス、空で元の形）・height（VRM の背、0.012〜0.035 m）で変える。agents.json に保存され、次に呼ばれた時から使う |
 | `elf_voices` | VOICEVOX の声の一覧（`3: ずんだもん（ノーマル）`）。query で名前を絞る |
 | `avatar` | リコの体を動かす古い道具。`--elf-only` で出さない |
 
 送り主の名前は `--from 名前`（か環境変数 `ELF_FROM`、既定 claude）。
 
 ```powershell
-# X3 の Claude Code（claude コマンドがある所で）
+# SRD の PC の Claude Code（claude コマンドがある所で）
 claude mcp add -s user srd-avatar -- python <srd-viewer>\tools\avatar\mcp_server.py
-# 別の PC の AI（muse など）: ssh で X3 の MCP サーバーを起動する。標準入出力がそのまま MCP になる
+# 別の PC の AI（muse など）: ssh で SRD の PC の MCP サーバーを起動する。標準入出力がそのまま MCP になる
 ssh <SRD の PC> python <srd-viewer>/tools/avatar/mcp_server.py --from muse --elf-only
 ```
 
@@ -113,7 +113,7 @@ curl localhost:8096/api/agent/voices      # 声の一覧
 ```
 
 - VRM の姿: 読み込んで T ポーズの腕を下ろし、背を height に縮めて床に立たせる。声の大きさで口（あ）、まばたき。読めなければ shape の形。
-  公開しない VRM は X3 の中に置いたまま、パスだけ指定する（リポジトリにもビルドにも入らない）。
+  公開しない VRM は SRD の PC の中に置いたまま、パスだけ指定する（リポジトリにもビルドにも入らない）。
 - 左から来る子（side left）は画面の下辺から 2.4cm 奥に立つ（本に隠れず、二重にもならない所。12/13 の書き出しで、3.2cm 奥の VRM は二重に見えた）。
 
 ## Claude Code のフック（承認を声で返す）

@@ -15,15 +15,22 @@ namespace SRDViewer.Setup
     static class Live3DSetup
     {
         const string Repo = "https://github.com/Nihon-Gorilla/live3d-gs.git";
-        static readonly string[] LocalRoots = { "<作業フォルダ>/live3d-gs", "<作業フォルダ>/live3d-gs" };
+        // 環境変数 LIVE3D_GS_DIR か、プロジェクトの隣（srd-viewer と並べて clone した live3d-gs）
+        static string[] LocalRoots => new[]
+        {
+            System.Environment.GetEnvironmentVariable("LIVE3D_GS_DIR"),
+            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "live3d-gs")),
+            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "live3d-gs")),
+        };
 
         [MenuItem("SRDViewer/Live3D を使えるようにする")]
         static void Run()
         {
             string gs, l3d;
-            var local = System.Array.Find(LocalRoots, r => File.Exists(Path.Combine(r, "live3d", "package.json")));
+            var local = System.Array.Find(LocalRoots, r => !string.IsNullOrEmpty(r) && File.Exists(Path.Combine(r, "live3d", "package.json")));
             if (local != null)
             {
+                local = local.Replace('\\', '/');
                 gs = "file:" + local + "/gaussian-splatting";
                 l3d = "file:" + local + "/live3d";
             }

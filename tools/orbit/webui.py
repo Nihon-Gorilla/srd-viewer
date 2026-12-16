@@ -184,8 +184,8 @@ dialog{border:none;border-radius:10px;padding:8px;background:var(--card)}
 </style></head><body><main>
 <h1>周回動画 → GS</h1><p class="sub">フォルダの周回動画（mp4 など）を、背景抜き → カメラ位置 → 学習 して、キャラクターごとの .ply にします。1 本 3〜5 分。</p>
 <div class="card">
-<div class="row"><div><label>動画のフォルダ（D:\... でも可）</label><input id="videos" type="text" placeholder="<srd-viewer>\data\orbit"></div>
-<div><label>.ply の置き場（空なら 動画のフォルダ\splats）</label><input id="splats" type="text" placeholder="<srd-viewer>\data\splats"></div></div>
+<div class="row"><div><label>動画のフォルダ（D:\... でも可）</label><input id="videos" type="text" placeholder="D:\...\srd-viewer\data\orbit"></div>
+<div><label>.ply の置き場（空なら 動画のフォルダ\splats）</label><input id="splats" type="text" placeholder="D:\...\srd-viewer\data\splats"></div></div>
 <div class="row3"><div><label>学習の幅 px</label><input id="width" type="number" value="544"></div>
 <div><label>ステップ</label><input id="steps" type="number" value="10000"></div>
 <div><label>作業フォルダ（空なら 動画のフォルダ\_work）</label><input id="work" type="text"></div></div>
