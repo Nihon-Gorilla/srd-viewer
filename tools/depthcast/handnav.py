@@ -61,6 +61,8 @@ DEFAULTS = {
     "swipe_axis_ratio": 1.2,  # 上下: 上下の動きが左右の何倍以上か
     "swipe_axis_ratio_h": 0.6,  # 左右: 左右の動きが上下の何倍以上か（腕を振ると弧を描いて下がる）
     "rearm_still_s": 0.25,    # 送ったあと、これだけ止まったら次を受け付ける（止まった所が新しい基準）
+    "rearm_far_s": 1.0,       # 送った後、元の所へ戻らずにこれだけ止まったら、そこを新しい基準にする
+    "nav_fist_s": 2.0,        # 送りのモード中、グーなどに見えてもこれだけは抜けない
     "stroke_s": 0.6,          # 基準を離れてからこの時間内に届かなければ、ゆっくり動いただけとみなす
     "return_s": 0.9,          # 送ってからこの時間内の反対向きの送りは数えない（向こう側で少し止まってから戻した時）
     "up": "next", "down": "prev", "left": "site +1", "right": "site -1",
@@ -179,6 +181,9 @@ class HandTracker:
         self.video = make(vision.RunningMode.VIDEO, 0.3)
         self.image = make(vision.RunningMode.IMAGE, 0.15)
         self.lut = (255 * (np.arange(256) / 255.0) ** 0.5).astype(np.uint8)   # ガンマ 0.5（暗い IR を持ち上げる）
+        k = int(os.environ.get("HANDNAV_K", "51"))
+        self.kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        self.mode = os.environ.get("HANDNAV_PRE", "tophat")
         self.last_ms = 0
         self.infer_ms = 0.0
         self.points = None
@@ -187,6 +192,19 @@ class HandTracker:
         self.miss = 0
         self.searches = 0
         self.how = None
+
+    def pre(self, g8):
+        """手を周りより明るく浮かせる。
+        tophat: 手より大きいもの（服・壁）の明るさを引いて、残りを 0〜255 に伸ばす。
+        明るい服の前の手（左手など）が gamma だけでは見つからなかった（2026-12-16 の録画）。"""
+        if self.mode == "gamma":
+            return self.lut[g8]
+        cv2 = self.cv2
+        sm = cv2.resize(g8, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        bg = cv2.resize(cv2.morphologyEx(sm, cv2.MORPH_OPEN, self.kernel), (g8.shape[1], g8.shape[0]))
+        th = cv2.subtract(g8, bg)
+        hi = max(float(np.percentile(th, 99.5)), 8.0)
+        return np.clip(th.astype(np.float32) * (255.0 / hi), 0, 255).astype(np.uint8)
 
     def _img(self, g):
         return self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(np.stack([g] * 3, -1)))
@@ -214,7 +232,7 @@ class HandTracker:
         return self._take(self.image.detect(self._img(c)), s, (x, y), (c.shape[1], c.shape[0]), flip)
 
     def __call__(self, ir, t):
-        g = self.cv2.rotate(self.lut[(ir[HDR:] >> 8).astype(np.uint8)], self.cv2.ROTATE_90_COUNTERCLOCKWISE)  # 頭が上
+        g = self.cv2.rotate(self.pre((ir[HDR:] >> 8).astype(np.uint8)), self.cv2.ROTATE_90_COUNTERCLOCKWISE)  # 頭が上
         ms = max(int(t * 1000), self.last_ms + 1); self.last_ms = ms
         t0 = time.perf_counter()
         res = self._take(self.video.detect_for_video(self._img(g), ms), w=(g.shape[1], g.shape[0])); self.how = "video"
@@ -267,6 +285,8 @@ class Gestures:
         self.hist = collections.deque()    # (t, x, y, size, palm_x, palm_y, pinch)
         self.armed = False
         self.rest, self.left_at = None, None
+        self.home = None           # 送った時の基準（戻ってきたら次を受け付ける）
+        self.track = collections.deque()   # 形に関係なく指先の位置 (t, x, y, size)、2 秒分
         self.adj = None
         self.sound_done = False
         self.sound_at = -1e9
@@ -316,6 +336,9 @@ class Gestures:
         self.hist.append((t, h["tip"][0], h["tip"][1], h["size"], h["palm"][0], h["palm"][1], h["pinch"]))
         while self.hist and t - self.hist[0][0] > 1.0:
             self.hist.popleft()
+        self.track.append((t, h["tip"][0], h["tip"][1], h["size"]))
+        while self.track and t - self.track[0][0] > 2.0:
+            self.track.popleft()
 
         # モードの出入り
         if self.mode is not None:
@@ -324,6 +347,8 @@ class Gestures:
                 same = t - self.shape_t < 1.0 if self.shape == "fist" else True   # つまむと形が変わる。グーが 1 秒続いたら決定
             if self.shape == "fist" and self.mode == "pos":
                 same = False
+            if self.mode == "nav" and self.shape in ("fist", "gun", "thumb"):
+                same = t - self.shape_t < c["nav_fist_s"]   # 指を下ろすとグーに見える人がいる（グーから指を突き出して送る）
             if same:
                 self.other_since = None
             else:
@@ -341,10 +366,8 @@ class Gestures:
                 else:
                     self.mode, self.other_since = m, None
                     self.armed = False
-                    if m in ("nav", "site"):   # 止まっていた所を基準に
-                        a = np.array([e for e in self.hist if t - e[0] <= 0.25])
-                        self.rest = (float(np.median(a[:, 1])), float(np.median(a[:, 2])))
-                        self.left_at, self.armed = None, True
+                    if m in ("nav", "site"):
+                        self._enter_rest(t, m)
                     out.append("hud " + MODE_HUD[m])
                     if m in ("pos", "depth"):
                         a = np.array(self.hist)
@@ -361,9 +384,13 @@ class Gestures:
             if not self.armed:
                 if self._still(t, c["rearm_still_s"]):
                     a = np.array([e for e in self.hist if t - e[0] <= c["rearm_still_s"]])
-                    self.rest = (float(np.median(a[:, 1])), float(np.median(a[:, 2])))
-                    self.left_at = None
-                    self.armed = True
+                    p = (float(np.median(a[:, 1])), float(np.median(a[:, 2])))
+                    # 送った後は、元の所（基準）へ戻ってくるか、別の所で 1 秒止まったら次を受け付ける。
+                    # 向こう側で少し止めてから戻す動きを、逆向きの送りにしないため
+                    # 「戻ってきた」= 送った向きに、元の所から手のひらの幅の 0.6 倍より先にいない（元の所を越えて戻ったのは可）
+                    near = self.home is None or ((p[0] - self.home[0]) * self.home[2] + (p[1] - self.home[1]) * self.home[3]) / float(np.median(a[:, 3])) < 0.6
+                    if near or self._still(t, c["rearm_far_s"]):
+                        self.rest, self.left_at, self.armed, self.home = p, None, True, None
                 return out
             s = h["size"]
             dx, dy = (h["tip"][0] - self.rest[0]) / s, (h["tip"][1] - self.rest[1]) / s
@@ -382,6 +409,7 @@ class Gestures:
                 d = "left" if dx > 0 else "right"
             if d:
                 self.armed = False          # 止まるまで次は受け付けない
+                self.home = (*self.rest, *{"up": (0, -1), "down": (0, 1), "left": (1, 0), "right": (-1, 0)}[d])
                 self.hist.clear()
                 if self.ret and self.ret[0] == OPP[d]:
                     self.ret = None         # 向こう側で止まってから戻した
@@ -403,6 +431,28 @@ class Gestures:
                 a["val"], a["t"] = val, t
                 out.append(f"{cmd} {val}")
         return out
+
+    def _enter_rest(self, t, m):
+        """モードに入った時の基準。ふつうは今止まっている所。
+        ただし直前（1 秒ほど前まで）に別の所で止まっていて、そこから素早く今の所へ来たなら、その前の所を基準にする。
+        グーなど別の形で構えて、指を突き出してから止める人がいる（2026-12-16 の録画）。その突き出しを 1 回の送りとして数え、戻す動きは数えない"""
+        c = self.c
+        a = np.array(self.track)
+        cur = a[a[:, 0] >= t - 0.25]
+        rest = (float(np.median(cur[:, 1])), float(np.median(cur[:, 2])))
+        s = float(np.median(cur[:, 3]))
+        hold_start = t - c["hold_" + ("point" if m == "nav" else "peace")]
+        for end in np.arange(hold_start - 0.05, hold_start - c["stroke_s"] - 0.05, -0.05):
+            w = a[(a[:, 0] > end - 0.3) & (a[:, 0] <= end)]
+            if len(w) >= 5 and max(np.ptp(w[:, 1]), np.ptp(w[:, 2])) / s <= c["still_move"]:
+                p = (float(np.median(w[:, 1])), float(np.median(w[:, 2])))
+                # その所に 0.6 秒以上いたか（構えていた所）。短く止まっただけなら、送りの先で止めて戻ってきた所
+                near = a[(a[:, 0] <= end) & (np.hypot(a[:, 1] - p[0], a[:, 2] - p[1]) / s <= c["still_move"])]
+                stay = end - near[0, 0] if len(near) else 0.0
+                if math.hypot(p[0] - rest[0], p[1] - rest[1]) / s >= 0.8 and stay >= 0.6:
+                    rest = p
+                break
+        self.rest, self.left_at, self.armed, self.home = rest, t, True, None
 
     def _trim(self, t, span):
         while self.hist and t - self.hist[0][0] > span:
@@ -490,17 +540,29 @@ COLLECT_STEPS = [
      for sh, ja in (("fist", "グー"), ("open", "パー"), ("point", "指さし"), ("peace", "ピース"),
                     ("rock", "コルナ"), ("gun", "L字"), ("thumb", "親指を立てる"))
      for s in (4,)] + [
-    (8, "右手 指さし: 上へ 3 回（戻してよい）", "right_swipe_up"),
-    (8, "右手 指さし: 下へ 3 回（戻してよい）", "right_swipe_down"),
-    (8, "右手 ピース: 左へ 2 回・右へ 2 回", "right_swipe_lr"),
+    (8, "右手 指さし: 0.5 秒止めてから上へサッ、戻して止める ×3", "right_swipe_up"),
+    (8, "右手 指さし: 0.5 秒止めてから下へサッ、戻して止める ×3", "right_swipe_down"),
+    (8, "右手 ピース: 0.5 秒止めてから左へ ×2・右へ ×2（毎回戻して止める）", "right_swipe_lr"),
     (8, "右手 L字: 親指と人差し指を開いたり閉じたり", "right_pinch"),
-    (8, "左手 指さし: 上へ 3 回・下へ 3 回", "left_swipe_ud"),
-    (8, "左手 ピース: 左へ 2 回・右へ 2 回", "left_swipe_lr"),
+    (8, "左手 指さし: 0.5 秒止めてから上へ ×3・下へ ×3（毎回戻して止める）", "left_swipe_ud"),
+    (8, "左手 ピース: 0.5 秒止めてから左へ ×2・右へ ×2（毎回戻して止める）", "left_swipe_lr"),
     (10, "手をふつうに動かす（何も起きないのが正しい）", "free"),
 ]
 
 
-def collect(out_dir):
+COLLECT_RETRY = [
+    (5, "準備: 手を下ろして待つ", "none"),
+    (10, "右手 指さし: 0.5 秒止めてから上へサッ、戻して止める ×3", "right_swipe_up"),
+    (10, "右手 指さし: 0.5 秒止めてから下へサッ、戻して止める ×3", "right_swipe_down"),
+    (5, "左手 指さし をそのまま", "left_point"),
+    (5, "左手 ピース をそのまま", "left_peace"),
+    (5, "左手 コルナ をそのまま", "left_rock"),
+    (5, "左手 L字 をそのまま", "left_gun"),
+    (10, "左手 指さし: 0.5 秒止めてから上へ ×3・下へ ×3（毎回戻して止める）", "left_swipe_ud"),
+]
+
+
+def collect(out_dir, steps=None):
     """SRDDepth の画面（hud）と端末に指示を出しながら IR を録る。手の画像は out_dir（この PC）にだけ保存。"""
     import cv2
     send = udp_sender()
@@ -510,20 +572,35 @@ def collect(out_dir):
     if idx is None:
         sys.exit("ELF-MN1 のカメラが見つからない（SRDDepth か Riko.exe を起動しておく。depthcast の --hand は止めておく）")
     print(f"カメラ {idx}。SRDDepth の画面と、この窓に出る指示に合わせて手を動かしてください", flush=True)
-    for k, (sec, msg, label) in enumerate(COLLECT_STEPS):
+    # 録画中も今の判定を画面に出す（コマンドは送らない）。見えているか・どの形に見えているかが分かるように
+    model = find_hand_model()
+    tracker = HandTracker(model) if model else None
+    seen = ""
+    steps = steps or COLLECT_STEPS
+    for k, (sec, msg, label) in enumerate(steps):
         for cd in (3, 2, 1):
             send(f"hud 次: {msg}（{cd}）"); print(f"  次: {msg} … {cd}", flush=True)
             t_end = time.perf_counter() + 1
             while time.perf_counter() < t_end:
                 cam.read()
-        print(f"[{k + 1}/{len(COLLECT_STEPS)}] {msg}（{sec} 秒）", flush=True)
+        print(f"[{k + 1}/{len(steps)}] {msg}（{sec} 秒）", flush=True)
         T, I = [], []
+        gest = Gestures()
+        last = []
         t0 = time.perf_counter()
         while time.perf_counter() - t0 < sec:
-            send(f"hud ● {msg} {sec - int(time.perf_counter() - t0)}")
+            send(f"hud ● {msg} {sec - int(time.perf_counter() - t0)}\n{seen}")
             fr = cam.read()
             if fr and fr[0] == KIND_IR:
-                T.append(time.perf_counter() - t0); I.append((fr[1] >> 8).astype(np.uint8))
+                t = time.perf_counter() - t0
+                T.append(t); I.append((fr[1] >> 8).astype(np.uint8))
+                if tracker:
+                    h = tracker(fr[1], t)
+                    cmds = [c for c in gest.step(t, h) if not c.startswith(("hud", "shift", "strength", "adjust"))]
+                    if cmds:
+                        last = (last + cmds)[-3:]
+                    seen = ("手なし" if not h else f"{SHAPE_JA.get(h['shape'], h['shape'])}（{'右' if h['side'] == 'right' else '左'}手）") + \
+                        (f" / {MODE_HUD[gest.mode]}" if gest.mode else "") + (f" / 判定: {' '.join({'next': '次', 'prev': '前', 'site +1': 'サイト→', 'site -1': '←サイト', 'sound toggle': '音'}.get(x, x) for x in last)}" if last else "")
         np.savez_compressed(os.path.join(out_dir, f"{k:02d}_{label}.npz"), t=np.array(T), ir8=np.array(I), label=label)
     cam.close()
     send("hud 録画おわり")
@@ -535,10 +612,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true", help="SRDDepth に送らず表示だけ")
     ap.add_argument("--config", help="設定の JSON（DEFAULTS を上書き）")
+    ap.add_argument("--retry", action="store_true", help="--collect で、指さしと左手の形だけ撮り直す（約 1 分）")
     ap.add_argument("--collect", nargs="?", const="", help="形と動きの録画（保存先のフォルダ。既定 %%LOCALAPPDATA%%\\SRDDepth\\hand_rec_<日時>）")
     a = ap.parse_args()
     if a.collect is not None:
-        collect(a.collect or os.path.join(os.environ.get("LOCALAPPDATA", "."), "SRDDepth", time.strftime("hand_rec_%Y%m%d_%H%M%S")))
+        collect(a.collect or os.path.join(os.environ.get("LOCALAPPDATA", "."), "SRDDepth", time.strftime("hand_rec_%Y%m%d_%H%M%S")),
+                COLLECT_RETRY if a.retry else None)
         return
     cfg = json.load(open(a.config, encoding="utf-8")) if a.config else None
     send = (lambda cmd: None) if a.dry else udp_sender()
