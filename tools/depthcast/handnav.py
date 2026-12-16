@@ -4,24 +4,27 @@ ELF-MN1 は SRD のアプリが動いている間だけ USB カメラ「SR Displ
 中身は 480x656 の 16bit（YUY2 と名乗る）で、IR（先頭 word = 0x5804、12bit を 4bit 左詰め）と
 深度（0x5803）が 1 コマずつ交互に来る（60fps）。ここでは IR だけを使い、MediaPipe Hand Landmarker（Apache-2.0）で手の 21 点を取る。
 
-手の形で操作を分ける（向きは見ている人から見た向き。右手でも左手でも同じ）:
-  指さし（人差し指だけ立てる）  指先を上へ = 次の動画、下へ = 前の動画
-                                 大きく左へ = 次のサイト（TikTok → Shorts → 手元の動画）、右へ = 前のサイト
-  パー（手を開いて止める）      0.5 秒止めると調整に入る。押す（画面へ近づける）= 奥へ、引く = 手前へ
-                                 手を外側へ傾ける = 3D を強く、内側へ = 弱く
-                                 （右手は右へ = 時計回り、左手は左へ = 反時計回り。左右で鏡写し）
-                                 手を離すか形を変えると決定
-  グー → パー（1 回）           音のあり・なし
-誤爆よけ: 手が出てから 0.4 秒は無視、動きは手のひらの幅で割って測る（遠くても近くても同じ）、
-          送りのあと 0.8 秒は何もしない。送ったあとの最初の反対向きの動き（指を戻す動き）は数えない
-          （ゆっくり戻した時は、元の所の近くまで戻った時点で戻しは済んだとみなす。3 秒たっても済んだとみなす）。
+誤認を減らすため「形を作って止める（モードに入る）→ その形のまま動かす（操作）」の 2 段にしている。
+手を出しただけ・動かしただけでは何も起きない。向きは見ている人から見た向き。右手でも左手でも同じ。
+
+  形（止める時間）            動き                                   操作
+  指さし ☝（0.3 秒）          指先を上へ / 下へサッと                次 / 前の動画
+  ピース ✌（0.3 秒）          左へ / 右へ大きく                      次 / 前のサイト（TikTok → Shorts → 手元の動画）
+  コルナ 🤘（0.5 秒）          そのまま                               音のあり・なし
+  パー ✋（0.8 秒）            押す / 引く                            奥へ / 手前へ
+  L 字（親指＋人差し指、0.5 秒）親指と人差し指を開く / 閉じる（ピンチ）3D を強く / 弱く
+  グー ✊                      調整（位置・3D）を決めて終わる。手を下ろしても決まる
+
+戻す動き: 送ったあとは指が止まるまで次を受け付けず、送った向きと反対の最初の動き（指を戻す動き）は 2.5 秒の間、数えない。
+形の一瞬の見誤り（速く動かした時のぶれ）でモードは抜けない（別の形が 0.3 秒続いたら抜ける）。
 
 送り先: SRDDepth.exe（UDP 127.0.0.1:9335、DepthSurface.HandCommands）。
-  next / prev / site +1 / site -1 / sound toggle / adjust begin / shift <cm> / strength <倍率> / adjust end
+  next / prev / site +1 / site -1 / sound toggle / adjust begin / shift <cm> / strength <倍率> / adjust end / hud <文字>
 
 使い方:
   depthcast.py --hand             SRDDepth と一緒に動かす
   python handnav.py               単体で動かし SRDDepth に送る（--dry: 送らずに表示だけ）
+  python handnav.py --collect     形と動きの録画（SRDDepth の画面に指示を出す。手の画像は PC の中だけに保存）
 """
 import collections
 import math
@@ -38,29 +41,33 @@ FB = W * H * 2
 KIND_IR, KIND_DEPTH = 0x5804, 0x5803
 HAND_PORT = 9335
 
+SHAPES = ("fist", "open", "point", "peace", "rock", "gun", "thumb")
+SHAPE_JA = {"fist": "グー", "open": "パー", "point": "指さし", "peace": "ピース", "rock": "コルナ", "gun": "L字",
+            "thumb": "親指", "other": "?", None: "-"}
+
 DEFAULTS = {
-    "settle_s": 0.4,          # 手が出てから この間は無視
-    "shape_frames": 3,        # 形が決まるまでのコマ数（30fps）
     "min_size": 28,           # 手のひらの幅（px）。これより小さい（約 75cm より遠い）手は使わない
-    # 指さしのスワイプ（指先の動き ÷ 手のひらの幅）
+    "shape_frames": 4,        # 形が決まるまでのコマ数（30fps）
+    "leave_s": 0.3,           # 別の形がこれだけ続いたらモードを抜ける
+    "still_move": 0.25,       # 止めているとみなす動き（手のひらの幅）
+    # モードに入るまで止める時間
+    "hold_point": 0.3, "hold_peace": 0.3, "hold_rock": 0.5, "hold_open": 0.8, "hold_gun": 0.5,
+    # スワイプ（指先の動き ÷ 手のひらの幅）
     "swipe_window_s": 0.45,
-    "swipe_v": 1.2,           # 上下
-    "swipe_h": 2.0,           # 左右（大きめ）
+    "swipe_v": 1.2,           # 指さしの上下
+    "swipe_h": 1.6,           # ピースの左右
     "swipe_axis_ratio": 1.5,  # 主な向きが、もう一方の何倍以上か
-    "cooldown_s": 0.8,
-    "return_s": 3.0,          # 戻す動きを待つ時間
-    "return_frac": 0.6,       # 送った動きのこの割合まで戻ったら、戻しは済んだとみなす
+    "rearm_still_s": 0.25,    # 送ったあと、これだけ止まったら次を受け付ける
+    "return_s": 2.5,          # 反対向きの最初の動きを数えない時間
     "up": "next", "down": "prev", "left": "site +1", "right": "site -1",
-    # パーの調整
-    "adjust_hold_s": 0.5,     # 止めてから調整に入るまで
-    "hold_move": 0.35,        # 止めているとみなす動き（手のひらの幅）
+    # パーの押し引き
     "shift_cm_per_ln": 3.0,   # 手のひらの幅が e 倍になったら 3cm 奥へ
     "shift_dead": 0.06,       # 幅の比の対数の遊び（≒ 6%）
-    "roll_deg_per_step": 15,  # 15°ひねるごとに 3D ×1.2
-    "roll_dead": 8,
-    # グー → パー
-    "toggle_window_s": 1.0,   # グーをやめてからパーになるまで
-    "fist_min_s": 0.2,
+    # L 字のピンチ（親指の先と人差し指の先の間 ÷ 手のひらの幅、始めとの比）
+    "pinch_gamma": 0.6,       # 3D の倍率 = (比) ^ これ
+    "pinch_dead": 0.08,
+    "sound_repeat_s": 1.5,
+    "log_points": False,      # 21 点の記録（%LOCALAPPDATA%\\SRDDepth\\hand_*.csv）
 }
 
 
@@ -110,25 +117,38 @@ class ElfCamera:
             self.cap.release(); self.cap = None
 
 
-def hand_from_points(p, side=None):
-    """21 点（頭が上・カメラの見たままの画像の px）→ 手の情報。side: "right" / "left"（その人の手）"""
+def classify(p):
+    """21 点 → (形, 伸びた指 [親指, 人差し指, 中指, 薬指, 小指])"""
     n = lambda a, b: float(np.linalg.norm(p[a] - p[b]))
-    ext = [n(tip, 0) > n(pip, 0) * 1.1 for tip, pip in ((8, 6), (12, 10), (16, 14), (20, 18))]   # 人差し指〜小指
-    thumb = n(4, 17) > n(3, 17) * 1.05
-    fingers = sum(ext) + int(thumb)
-    if ext[0] and not any(ext[1:]):
-        shape = "point"
-    elif fingers >= 4:
+    w = max(n(5, 17), 1e-6)
+    ext = [n(tip, 0) > n(pip, 0) * 1.1 and n(tip, 0) > n(mcp, 0) * 1.25
+           for tip, pip, mcp in ((8, 6, 5), (12, 10, 9), (16, 14, 13), (20, 18, 17))]
+    # 親指: 畳むと先が人差し指・中指の付け根の近くに来る。立てる（L 字・親指）と離れる
+    thumb = n(4, 5) / w > 0.9 and n(4, 9) / w > 1.1
+    i, m, r, k = ext
+    if (i and m and r) or (m and r and k):
         shape = "open"
-    elif fingers <= 1:
-        shape = "fist"
+    elif not any(ext):
+        shape = "thumb" if thumb else "fist"
+    elif i and not (m or r or k):
+        shape = "gun" if thumb else "point"
+    elif i and m and not (r or k):
+        shape = "peace"
+    elif i and k and not (m or r):
+        shape = "rock"
     else:
         shape = "other"
-    v = p[9] - p[0]
-    return {"shape": shape, "fingers": fingers, "size": n(5, 17), "side": side,
+    return shape, [thumb] + ext
+
+
+def hand_from_points(p, side=None):
+    """21 点（頭が上・カメラの見たままの画像の px）→ 手の情報。side: "right" / "left"（その人の手）"""
+    shape, ext = classify(p)
+    w = float(np.linalg.norm(p[5] - p[17]))
+    return {"shape": shape, "ext": ext, "size": w, "side": side,
             "tip": (float(p[8][0]), float(p[8][1])),
             "palm": tuple(float(c) for c in p[[0, 5, 9, 13, 17]].mean(axis=0)),
-            "roll": math.degrees(math.atan2(v[1], v[0]))}
+            "pinch": float(np.linalg.norm(p[4] - p[8])) / max(w, 1e-6)}
 
 
 class HandTracker:
@@ -165,154 +185,163 @@ class HandTracker:
         return hand_from_points(self.points, side)
 
 
-def _wrap(d):
-    return (d + 180) % 360 - 180
+OPP = {"up": "down", "down": "up", "left": "right", "right": "left"}
+MODE_OF = {"point": "nav", "peace": "site", "rock": "sound", "open": "pos", "gun": "depth"}
+MODE_HUD = {"nav": "送り（上下）", "site": "サイト（左右）", "pos": "位置（押し引き）", "depth": "3D（つまむ）"}
 
 
 class Gestures:
     """手の情報の列 → コマンドの列。step(t, hand or None) → [str]"""
     def __init__(self, cfg=None):
         self.c = dict(DEFAULTS, **(cfg or {}))
-        self.seen_since = None
+        self._reset()
+        self.ret = None            # (向き, 期限): 送った向きと反対の最初の動きを数えない
+
+    def _reset(self):
         self.lost = 0
         self.shape = None          # 決まった形
         self.cand, self.cand_n = None, 0
-        self.trail = collections.deque()   # 指さしの (t, x, y, size)
-        self.last_fire, self.last_dir = -1e9, None
-        self.ret = None            # 戻す動きを待っている: (向き, 始め x, y, 終わり x, y, 期限)
-        self.hold = collections.deque()    # パーの (t, x, y, size, roll, side)
-        self.hold_block = -1e9
-        self.adj = None            # 調整中
-        self.adj_changed = False
-        self.fist_ok_until = -1e9  # この時刻までにパーになれば音
-        self.fist_since = None
-        self.fist_after_adjust = False
+        self.other_since = None    # モードと違う形が始まった時刻
+        self.mode = None
+        self.hist = collections.deque()    # (t, x, y, size, palm_x, palm_y, pinch)
+        self.armed = False
+        self.adj = None
+        self.sound_done = False
+        self.sound_at = -1e9
 
-    def _end_adjust(self, out):
+    def _leave(self, out):
         if self.adj is not None:
             out.append("adjust end")
-            self.fist_after_adjust = self.adj_changed
-            self.adj = None
-        self.hold.clear()
+        self.adj = None
+        self.mode = None
+        self.armed = False
+        self.hist.clear()
+
+    def _still(self, t, span, key=(1, 2)):
+        """直近 span 秒、手（指先 or 手のひらの中心）が止まっているか"""
+        if not self.hist or t - self.hist[0][0] < span * 0.9:
+            return False
+        a = np.array([e for e in self.hist if t - e[0] <= span])
+        if len(a) < 3:
+            return False
+        s = float(np.median(a[:, 3]))
+        return max(np.ptp(a[:, key[0]]), np.ptp(a[:, key[1]])) / s <= self.c["still_move"]
 
     def step(self, t, h):
         c, out = self.c, []
         if h is None or h["size"] < c["min_size"]:
             self.lost += 1
             if self.lost >= 6:     # 0.2 秒見えなければ手が離れた
-                if self.seen_since is not None:
-                    self._end_adjust(out)
-                self.seen_since, self.shape, self.cand = None, None, None
-                self.trail.clear()
-                self.fist_after_adjust = False
-                self.fist_ok_until = -1e9
+                self._leave(out)
+                self._reset()
                 self.ret = None
             return out
         self.lost = 0
-        if self.seen_since is None:
-            self.seen_since = t
         # 形はコマ数そろってから切り替える（一瞬の見誤りで切り替えない）
         if h["shape"] == self.cand:
             self.cand_n += 1
         else:
             self.cand, self.cand_n = h["shape"], 1
         if self.cand != self.shape and self.cand_n >= c["shape_frames"]:
-            prev = self.shape
             self.shape = self.cand
-            self.trail.clear()
+            self.sound_done = False if self.shape != "rock" else self.sound_done
+            if self.mode is None:
+                self.hist.clear()
+        if self.ret and t > self.ret[1]:
             self.ret = None
-            if prev == "open":
-                self._end_adjust(out)
-            if self.shape == "fist":
-                self.fist_since = t
-            if prev == "fist":
-                if self.fist_since is not None and t - self.fist_since >= c["fist_min_s"]:
-                    self.fist_ok_until = t + c["toggle_window_s"]
-                self.fist_after_adjust = False
-            if self.shape == "open" and t <= self.fist_ok_until and t - self.seen_since >= c["settle_s"]:
-                out.append("sound toggle")
-                self.fist_ok_until = -1e9
-                self.hold_block = t + 0.8   # 開いた直後は調整に入らない
-        settled = t - self.seen_since >= c["settle_s"]
-        size = h["size"]
-        if self.shape == "point" and settled:
-            x, y = h["tip"]
-            self.trail.append((t, x, y, size))
-            while self.trail and t - self.trail[0][0] > c["swipe_window_s"]:
-                self.trail.popleft()
-            if self.ret is not None:
-                # ゆっくり戻した: 元の所の近くまで戻って止まったら、戻しは済んだとみなす（速く戻すと下のスワイプで数えて捨てる）
-                d0, sx, sy, ex, ey, until = self.ret
-                span = math.hypot(ex - sx, ey - sy)
-                back = ((x - ex) * (sx - ex) + (y - ey) * (sy - ey)) / max(span, 1e-6)   # 元の所へ戻った量
-                tx, ty = self.trail[0][1], self.trail[0][2]
-                still = math.hypot(x - tx, y - ty) / size < 0.3 and t - self.trail[0][0] > 0.3
-                if t > until or (back >= c["return_frac"] * span and still):
-                    self.ret = None
-            if t - self.last_fire >= c["cooldown_s"] and len(self.trail) >= 3:
-                t0, x0, y0, _ = self.trail[0]
-                s = float(np.median([e[3] for e in self.trail]))
-                dx, dy = (x - x0) / s, (y - y0) / s
-                d = None
-                if abs(dy) >= c["swipe_v"] and abs(dy) >= abs(dx) * c["swipe_axis_ratio"]:
-                    d = "up" if dy < 0 else "down"
-                elif abs(dx) >= c["swipe_h"] and abs(dx) >= abs(dy) * c["swipe_axis_ratio"]:
-                    # 画像はカメラの見たまま（鏡ではない）→ 画像の右 = 見ている人の左。どちらの手でも同じ
-                    d = "left" if dx > 0 else "right"
-                if d:
-                    opp = {"up": "down", "down": "up", "left": "right", "right": "left"}[d]
-                    self.trail.clear()
-                    if self.ret is not None and self.ret[0] == opp:
-                        self.ret = None        # 戻す動き
-                    else:
-                        self.last_fire, self.last_dir = t, d
-                        self.ret = (d, x0, y0, x, y, t + c["return_s"])
-                        if c.get(d):
-                            out.append(c[d])
-        elif self.shape == "open" and settled and t >= self.hold_block:
-            px, py = h["palm"]
-            if self.adj is None:
-                self.hold.append((t, px, py, size, h["roll"], h.get("side")))
-                while self.hold and t - self.hold[0][0] > c["adjust_hold_s"]:
-                    self.hold.popleft()
-                if t - self.hold[0][0] >= c["adjust_hold_s"] * 0.9:
-                    a = np.array([e[1:4] for e in self.hold])
-                    s = float(np.median(a[:, 2]))
-                    move = max(np.ptp(a[:, 0]), np.ptp(a[:, 1])) / s
-                    if move <= c["hold_move"] and np.ptp(a[:, 2]) / s <= 0.12:
-                        sides = [e[5] for e in self.hold]
-                        side = "left" if sides.count("left") > len(sides) / 2 else "right"   # 調整の間は固定
-                        self.adj = {"s0": s, "r0": float(np.median([e[4] for e in self.hold])), "side": side,
-                                    "shift": 0.0, "strength": 1.0, "t": -1e9}
-                        self.adj_changed = False
-                        out.append("adjust begin")
+        self.hist.append((t, h["tip"][0], h["tip"][1], h["size"], h["palm"][0], h["palm"][1], h["pinch"]))
+        while self.hist and t - self.hist[0][0] > 1.0:
+            self.hist.popleft()
+
+        # モードの出入り
+        if self.mode is not None:
+            same = MODE_OF.get(self.shape) == self.mode
+            if self.mode == "depth" and self.shape in ("gun", "point", "other", "thumb"):
+                same = True        # つまむと親指が畳まれて形が変わる
+            if self.shape == "fist" and self.mode in ("pos", "depth"):
+                same = False
+            if same:
+                self.other_since = None
             else:
-                a = self.adj
-                lr = math.log(size / a["s0"])
+                self.other_since = self.other_since or t
+                if self.shape == "fist" or t - self.other_since >= c["leave_s"]:
+                    self._leave(out)
+        if self.mode is None and self.shape in MODE_OF:
+            m = MODE_OF[self.shape]
+            key = (4, 5) if m in ("pos", "depth") else (1, 2)
+            if self._still(t, c["hold_" + self.shape], key):
+                if m == "sound":
+                    if not self.sound_done and t - self.sound_at >= c["sound_repeat_s"]:
+                        out.append("sound toggle")
+                        self.sound_done, self.sound_at = True, t   # 形を変えるまで 1 回だけ
+                else:
+                    self.mode, self.other_since = m, None
+                    self.armed = m in ("nav", "site")
+                    out.append("hud " + MODE_HUD[m])
+                    if m in ("pos", "depth"):
+                        a = np.array(self.hist)
+                        self.adj = {"s0": float(np.median(a[-8:, 3])), "p0": float(np.median(a[-8:, 6])),
+                                    "val": None, "t": -1e9}
+                        out.append("adjust begin")
+                    self.hist.clear()
+                    self.hist.append((t, h["tip"][0], h["tip"][1], h["size"], h["palm"][0], h["palm"][1], h["pinch"]))
+            return out
+
+        # 操作
+        if self.mode in ("nav", "site"):
+            if not self.armed:
+                if self._still(t, c["rearm_still_s"]):
+                    self.armed = True
+                    self._trim(t, 0.1)
+                return out
+            self._trim(t, c["swipe_window_s"])
+            if len(self.hist) < 3:
+                return out
+            t0, x0, y0 = self.hist[0][:3]
+            s = float(np.median([e[3] for e in self.hist]))
+            dx, dy = (h["tip"][0] - x0) / s, (h["tip"][1] - y0) / s
+            d = None
+            if self.mode == "nav" and abs(dy) >= c["swipe_v"] and abs(dy) >= abs(dx) * c["swipe_axis_ratio"]:
+                d = "up" if dy < 0 else "down"
+            elif self.mode == "site" and abs(dx) >= c["swipe_h"] and abs(dx) >= abs(dy) * c["swipe_axis_ratio"]:
+                # 画像はカメラの見たまま（鏡ではない）→ 画像の右 = 見ている人の左。どちらの手でも同じ
+                d = "left" if dx > 0 else "right"
+            if d:
+                self.armed = False          # 止まるまで次は受け付けない
+                self.hist.clear()
+                if self.ret and self.ret[0] == OPP[d]:
+                    self.ret = None         # 指を戻す動き
+                else:
+                    self.ret = (d, t + c["return_s"])
+                    if c.get(d):
+                        out.append(c[d])
+        elif self.mode in ("pos", "depth") and self.adj is not None:
+            a = self.adj
+            if self.mode == "pos":
+                lr = math.log(h["size"] / a["s0"])
                 lr = math.copysign(max(0.0, abs(lr) - c["shift_dead"]), lr)
-                shift = round(c["shift_cm_per_ln"] * lr, 2)
-                # 見ている人の時計回り = カメラの画像では反時計回り（y が下向きの座標で角度が減る）。
-                # 右手は時計回り（親指が外へ）= 強く、左手は鏡写しで反時計回り = 強く
-                dr = -_wrap(h["roll"] - a["r0"])
-                if a["side"] == "left":
-                    dr = -dr
-                dr = math.copysign(max(0.0, abs(dr) - c["roll_dead"]), dr)
-                strength = round(1.2 ** (dr / c["roll_deg_per_step"]), 2)
-                if t - a["t"] >= 1 / 15:
-                    if shift != a["shift"]:
-                        a["shift"] = shift; out.append(f"shift {shift}"); a["t"] = t; self.adj_changed = True
-                    if strength != a["strength"]:
-                        a["strength"] = strength; out.append(f"strength {strength}"); a["t"] = t; self.adj_changed = True
+                cmd, val = "shift", round(c["shift_cm_per_ln"] * lr, 2)
+            else:
+                lr = math.log(max(h["pinch"], 0.05) / max(a["p0"], 0.05))
+                lr = math.copysign(max(0.0, abs(lr) - c["pinch_dead"]), lr)
+                cmd, val = "strength", round(math.exp(c["pinch_gamma"] * lr), 2)
+            if val != a["val"] and t - a["t"] >= 1 / 15:
+                a["val"], a["t"] = val, t
+                out.append(f"{cmd} {val}")
         return out
+
+    def _trim(self, t, span):
+        while self.hist and t - self.hist[0][0] > span:
+            self.hist.popleft()
 
 
 class HandNav:
     """カメラを読み、コマンドを on_cmd("next") などで知らせるスレッド。カメラが無い間は待つ。"""
     def __init__(self, on_cmd, cfg=None, model=None, log=print):
-        self.on_cmd, self.cfg, self.log = on_cmd, cfg, log
+        self.on_cmd, self.cfg, self.log = on_cmd, dict(DEFAULTS, **(cfg or {})), log
         self.model = model or find_hand_model()
         self.stop_flag = False
-        self.stats = {"ir_frames": 0, "infer_ms": 0.0, "shape": None, "side": None}
+        self.stats = {"ir_frames": 0, "infer_ms": 0.0, "shape": None, "mode": None, "side": None}
 
     def start(self):
         if not self.model:
@@ -332,6 +361,12 @@ class HandNav:
             return
         g = Gestures(self.cfg)
         cam = ElfCamera()
+        plog = None
+        if self.cfg.get("log_points"):
+            d = os.path.join(os.environ.get("LOCALAPPDATA", "."), "SRDDepth")
+            os.makedirs(d, exist_ok=True)
+            plog = open(os.path.join(d, time.strftime("hand_%Y%m%d_%H%M%S.csv")), "w", encoding="utf-8")
+            plog.write("t,shape,side,mode,cmds," + ",".join(f"x{i},y{i}" for i in range(21)) + "\n")
         while not self.stop_flag:
             idx = cam.open()
             if idx is None:
@@ -349,16 +384,22 @@ class HandNav:
                     continue
                 t = time.perf_counter() - t0
                 h = tracker(a, t)
+                cmds = g.step(t, h)
                 self.stats.update(ir_frames=self.stats["ir_frames"] + 1, infer_ms=tracker.infer_ms,
-                                  shape=g.shape, side=h and h["side"])
-                for cmd in g.step(t, h):
-                    if not cmd.startswith(("shift", "strength")):
-                        self.log(f"[hand] {cmd}")
+                                  shape=g.shape, mode=g.mode, side=h and h["side"])
+                if plog:
+                    pts = ",".join(f"{v:.1f}" for v in tracker.points.reshape(-1)) if h else ""
+                    plog.write(f"{t:.3f},{h and h['shape']},{h and h['side']},{g.mode},{'|'.join(cmds)},{pts}\n")
+                for cmd in cmds:
+                    if not cmd.startswith(("shift", "strength", "hud")):
+                        self.log(f"[hand] {time.strftime('%H:%M:%S')} {cmd}（形 {SHAPE_JA.get(g.shape)}、{h and h['side']}）")
                     try:
                         self.on_cmd(cmd)
                     except Exception as e:
                         self.log(f"[hand] 送れません: {e}")
             cam.close()
+        if plog:
+            plog.close()
 
 
 def udp_sender(port=HAND_PORT):
@@ -366,12 +407,65 @@ def udp_sender(port=HAND_PORT):
     return lambda cmd: sock.sendto(cmd.encode("utf-8"), ("127.0.0.1", port))
 
 
+# ---- 録画（形の判定を確かめる・直すため）----
+COLLECT_STEPS = [
+    # (秒, 指示, ラベル)
+    (5, "準備: 手を下ろして待つ", "none"),
+] + [(s, f"{hand} {ja} をそのまま（少し動かしてよい）", f"{hand_en}_{sh}")
+     for hand, hand_en in (("右手", "right"), ("左手", "left"))
+     for sh, ja in (("fist", "グー"), ("open", "パー"), ("point", "指さし"), ("peace", "ピース"),
+                    ("rock", "コルナ"), ("gun", "L字"), ("thumb", "親指を立てる"))
+     for s in (4,)] + [
+    (8, "右手 指さし: 上へ 3 回（戻してよい）", "right_swipe_up"),
+    (8, "右手 指さし: 下へ 3 回（戻してよい）", "right_swipe_down"),
+    (8, "右手 ピース: 左へ 2 回・右へ 2 回", "right_swipe_lr"),
+    (8, "右手 L字: 親指と人差し指を開いたり閉じたり", "right_pinch"),
+    (8, "左手 指さし: 上へ 3 回・下へ 3 回", "left_swipe_ud"),
+    (8, "左手 ピース: 左へ 2 回・右へ 2 回", "left_swipe_lr"),
+    (10, "手をふつうに動かす（何も起きないのが正しい）", "free"),
+]
+
+
+def collect(out_dir):
+    """SRDDepth の画面（hud）と端末に指示を出しながら IR を録る。手の画像は out_dir（この PC）にだけ保存。"""
+    import cv2
+    send = udp_sender()
+    os.makedirs(out_dir, exist_ok=True)
+    cam = ElfCamera()
+    idx = cam.open()
+    if idx is None:
+        sys.exit("ELF-MN1 のカメラが見つからない（SRDDepth か Riko.exe を起動しておく。depthcast の --hand は止めておく）")
+    print(f"カメラ {idx}。SRDDepth の画面と、この窓に出る指示に合わせて手を動かしてください", flush=True)
+    for k, (sec, msg, label) in enumerate(COLLECT_STEPS):
+        for cd in (3, 2, 1):
+            send(f"hud 次: {msg}（{cd}）"); print(f"  次: {msg} … {cd}", flush=True)
+            t_end = time.perf_counter() + 1
+            while time.perf_counter() < t_end:
+                cam.read()
+        print(f"[{k + 1}/{len(COLLECT_STEPS)}] {msg}（{sec} 秒）", flush=True)
+        T, I = [], []
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < sec:
+            send(f"hud ● {msg} {sec - int(time.perf_counter() - t0)}")
+            fr = cam.read()
+            if fr and fr[0] == KIND_IR:
+                T.append(time.perf_counter() - t0); I.append((fr[1] >> 8).astype(np.uint8))
+        np.savez_compressed(os.path.join(out_dir, f"{k:02d}_{label}.npz"), t=np.array(T), ir8=np.array(I), label=label)
+    cam.close()
+    send("hud 録画おわり")
+    print("録画おわり: " + out_dir, flush=True)
+
+
 def main():
     import argparse, json
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true", help="SRDDepth に送らず表示だけ")
     ap.add_argument("--config", help="設定の JSON（DEFAULTS を上書き）")
+    ap.add_argument("--collect", nargs="?", const="", help="形と動きの録画（保存先のフォルダ。既定 %%LOCALAPPDATA%%\\SRDDepth\\hand_rec_<日時>）")
     a = ap.parse_args()
+    if a.collect is not None:
+        collect(a.collect or os.path.join(os.environ.get("LOCALAPPDATA", "."), "SRDDepth", time.strftime("hand_rec_%Y%m%d_%H%M%S")))
+        return
     cfg = json.load(open(a.config, encoding="utf-8")) if a.config else None
     send = (lambda cmd: None) if a.dry else udp_sender()
     nav = HandNav(send, cfg, log=lambda s: print(s, flush=True))
@@ -381,7 +475,7 @@ def main():
         while True:
             time.sleep(5)
             s = nav.stats
-            print(f"[hand] IR {s['ir_frames']} コマ、推論 {s['infer_ms']:.1f}ms、形 {s['shape']}、手 {s['side']}", flush=True)
+            print(f"[hand] IR {s['ir_frames']} コマ、推論 {s['infer_ms']:.1f}ms、形 {SHAPE_JA.get(s['shape'])}、モード {s['mode']}、手 {s['side']}", flush=True)
     except KeyboardInterrupt:
         nav.stop()
 
