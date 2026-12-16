@@ -9,7 +9,7 @@ namespace SRDDepth
     /// 取り込んだ動画を、深度で凹凸をつけた板として ELF-MN1 の画面の面に置く。
     /// 置き方: SRD の Prefab の座標（画面の下辺の中心が原点、画面は高さ 12.33cm・奥行き 5.75cm で 25° 奥へ倒れている）で、
     /// 画面の中心に、画面に沿って置く。板の z（+ が奥）を深度で動かす（シェーダー SRDDepth/DepthSurface）。
-    /// キー: ↑↓ 立体の強さ、←→ 前後の位置、R 既定に戻す。ホイール・PageDown/Up・N/B 次/前の動画、Space 再生/一時停止、M 音。設定は persistentDataPath/depth.json。
+    /// キー: ↑↓ 立体の強さ、←→ 前後の位置、R 既定に戻す。手の操作（HandCommands、UDP 9335）でも同じことができる。ホイール・PageDown/Up・N/B 次/前の動画、Space 再生/一時停止、M 音。設定は persistentDataPath/depth.json。
     /// </summary>
     public class DepthSurface : MonoBehaviour
     {
@@ -94,6 +94,7 @@ namespace SRDDepth
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
             BuildMesh(9f / 16f);
+            StartHandListener();
             Debug.Log($"[Depth] 手前 {_cfg.nearCm}cm 奥 {_cfg.farCm}cm ずらし {_cfg.shiftCm}cm");
         }
 
@@ -150,6 +151,7 @@ namespace SRDDepth
                 _mat.SetTexture("_DepthTex", _reader.Depth);
             }
             Keys();
+            HandCommands();
             _mat.SetFloat("_Near", _cfg.nearCm / 100f);
             _mat.SetFloat("_Far", _cfg.farCm / 100f);
             _mat.SetFloat("_Shift", _cfg.shiftCm / 100f);
@@ -194,6 +196,82 @@ namespace SRDDepth
             if (Input.GetKeyDown(KeyCode.R)) ResetDepth();
         }
 
-        void OnDestroy() { _reader?.Dispose(); _udp?.Close(); }
+        // ---- 手の操作（depthcast.py --hand の handnav.py から UDP 127.0.0.1:9335）----
+        // next / prev: 次・前の動画、site +1 / site -1: サイトを切り替え、sound toggle: 音、
+        // adjust begin → shift <cm>（始めからの差）/ strength <倍率>（始めからの比）→ adjust end（保存）、hud <文字>: 表示だけ
+        public const int HandPort = 9335;
+        System.Net.Sockets.UdpClient _handUdp;
+        readonly System.Collections.Concurrent.ConcurrentQueue<string> _handCmds = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Config _adjBase;
+        /// <summary>手の操作の表示（DepthUI が出す）</summary>
+        public string HudText { get; private set; } = "";
+        public float HudUntil { get; private set; }
+        public bool Adjusting => _adjBase != null;
+
+        void StartHandListener()
+        {
+            try
+            {
+                _handUdp = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, HandPort));
+                new System.Threading.Thread(() =>
+                {
+                    var ep = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0);
+                    while (true)
+                    {
+                        try { _handCmds.Enqueue(System.Text.Encoding.UTF8.GetString(_handUdp.Receive(ref ep)).Trim()); }
+                        catch { return; }
+                    }
+                }) { IsBackground = true, Name = "hand" }.Start();
+            }
+            catch (Exception e) { Debug.LogWarning("[Depth] 手の操作を受けられない: " + e.Message); }
+        }
+
+        void Hud(string text, float sec = 1.2f) { HudText = text; HudUntil = Time.unscaledTime + sec; }
+
+        void HandCommands()
+        {
+            while (_handCmds.TryDequeue(out var cmd))
+            {
+                var sp = cmd.IndexOf(' ');
+                var head = sp < 0 ? cmd : cmd.Substring(0, sp);
+                var arg = sp < 0 ? "" : cmd.Substring(sp + 1);
+                float.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out var v);
+                switch (head)
+                {
+                    case "next": Send("next"); Hud("▼ 次"); break;
+                    case "prev": Send("prev"); Hud("▲ 前"); break;
+                    case "sound": Sound = !Sound; Hud(Sound ? "音 あり" : "音 なし"); break;
+                    case "site":
+                    {
+                        var i = Array.FindIndex(DepthUI.Sites, s => s.key == Site);
+                        var n = DepthUI.Sites.Length;
+                        var st = DepthUI.Sites[((i < 0 ? 0 : i) + (v < 0 ? -1 : 1) + n) % n];
+                        Site = st.key; Send(st.cmd); Hud(st.label, 1.6f);
+                        break;
+                    }
+                    case "adjust":
+                        if (arg == "begin") { _adjBase = JsonUtility.FromJson<Config>(JsonUtility.ToJson(_cfg)); Hud("調整", 0.8f); }
+                        else if (_adjBase != null) { _adjBase = null; Save(); Hud("決定", 0.8f); }
+                        break;
+                    case "shift":
+                        if (_adjBase == null) break;
+                        _cfg.shiftCm = Mathf.Clamp(_adjBase.shiftCm + v, -3f, 3f);
+                        Hud($"位置 {(_cfg.shiftCm >= 0 ? "奥" : "手前")} {Mathf.Abs(_cfg.shiftCm):0.00}cm", 0.6f);
+                        break;
+                    case "strength":
+                    {
+                        if (_adjBase == null) break;
+                        var d = new Config();
+                        var k = Mathf.Clamp(_adjBase.nearCm * Mathf.Max(0.01f, v), d.nearCm * 0.3f, d.nearCm * 3f) / _adjBase.nearCm;
+                        _cfg.nearCm = _adjBase.nearCm * k; _cfg.farCm = _adjBase.farCm * k;
+                        Hud($"3D ×{Strength:0.0}", 0.6f);
+                        break;
+                    }
+                    case "hud": Hud(arg, 1.0f); break;
+                }
+            }
+        }
+
+        void OnDestroy() { _reader?.Dispose(); _udp?.Close(); _handUdp?.Close(); }
     }
 }

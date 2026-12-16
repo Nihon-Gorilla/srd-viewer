@@ -47,7 +47,7 @@ namespace SRDDepth
         readonly List<Material> _textMats = new List<Material>();
         Font _font;
         Material _panel, _segTrack, _divider;
-        TextMesh _strength;
+        TextMesh _strength, _hud;
         readonly List<Material> _dots = new List<Material>();
         float _shownUntil;
         Vector2Int _lastCursor;
@@ -117,6 +117,9 @@ namespace SRDDepth
             for (var i = 0; i < 5; i++)
                 _dots.Add(Shape("Dot", RoundRect(new Vector2(1.1f * mm, 1.1f * mm), 0.55f * mm), new Vector2(mid + (i - 2) * 1.8f * mm, rowY + 0.9f * mm), Color.white, 3));
             _strength = Text("3D", new Vector2(mid, rowY - 1.6f * mm), 1.5f);
+
+            // 手の操作の表示（操作バーの上）
+            _hud = Text("", new Vector2(0, panel.yMax + 6 * mm), 4f);
 
             _shownUntil = Time.unscaledTime + 6f;
             Font.textureRebuilt += OnFontRebuilt;
@@ -322,6 +325,7 @@ namespace SRDDepth
             if (pos.HasValue) foreach (var b in _buttons) if (b.r.Contains(pos.Value)) hover = b;
             if ((moved && pos.HasValue) || Input.anyKeyDown) _shownUntil = Mathf.Max(_shownUntil, Time.unscaledTime + 3f);
             if (hover != null) _shownUntil = Mathf.Max(_shownUntil, Time.unscaledTime + 1.5f);
+            if (surface.Adjusting) _shownUntil = Mathf.Max(_shownUntil, Time.unscaledTime + 1.5f);   // 手で調整している間は強さの目盛りを出す
             var visible = !_never && (_always || Time.unscaledTime < _shownUntil);
             if (click && visible && _alpha > 0.5f && hover != null) { Debug.Log($"[Depth] ボタン {_buttons.IndexOf(hover)}"); hover.act(); }
 
@@ -351,6 +355,9 @@ namespace SRDDepth
             for (var i = 0; i < _dots.Count; i++) _dots[i].color = i < lit ? new Color(Accent.r, Accent.g, Accent.b, a) : new Color(1, 1, 1, 0.22f * a);
             _strength.text = $"3D ×{surface.Strength:0.0}";
             _strength.color = new Color(1, 1, 1, 0.6f * a);
+            var ha = _never ? 0 : Mathf.Clamp01((surface.HudUntil - Time.unscaledTime) / 0.3f);
+            _hud.text = surface.HudText;
+            _hud.color = new Color(1, 1, 1, 0.95f * ha);
             foreach (var m in _textMats) if (m.mainTexture != _font.material.mainTexture) m.mainTexture = _font.material.mainTexture;
         }
     }

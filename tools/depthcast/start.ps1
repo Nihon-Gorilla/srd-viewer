@@ -1,10 +1,12 @@
 ﻿# 動画の深度ビューアを起動する: 専用 Chrome + depthcast.py（取り込み・深度）+ SRDDepth.exe（ELF-MN1 に表示）
 #   powershell -ExecutionPolicy Bypass -File tools\depthcast\start.ps1 [-Url https://www.tiktok.com/] [-Preview]
+# -Hand: ELF-MN1 のカメラの手で操作する（handnav.py。指さし上下 = 次/前、大きく左右 = サイト、パーで止めて押し引き = 位置・傾け = 3D、グー→パー = 音）
 # -Preview: SRD に接続しない確認用の窓（ほかの SRD アプリが動いていても使える）
 # 止める: tools\depthcast\stop.ps1
 param(
     [string]$Url = "https://www.tiktok.com/",
     [switch]$Preview,
+    [switch]$Hand,
     [string]$Python = "$PSScriptRoot\..\..\..\venvs\depth\Scripts\python.exe",
     [string]$Exe = "$PSScriptRoot\..\..\depth\Builds\SRDDepth\SRDDepth.exe"
 )
@@ -19,7 +21,9 @@ if ($other -and -not $Preview) { throw "ほかの SRD アプリが動いてい�
 $running = Get-CimInstance Win32_Process -Filter "name='python.exe'" | Where-Object { $_.CommandLine -like '*depthcast.py*' }
 if (-not $running) {
     $env:PYTHONIOENCODING = 'utf-8'
-    Start-Process $Python -ArgumentList "`"$PSScriptRoot\depthcast.py`"", '--url', $Url -WindowStyle Minimized `
+    $dcArgs = @("`"$PSScriptRoot\depthcast.py`"", '--url', $Url)
+    if ($Hand) { $dcArgs += '--hand' }
+    Start-Process $Python -ArgumentList $dcArgs -WindowStyle Minimized `
         -RedirectStandardOutput "$log\depthcast.log" -RedirectStandardError "$log\depthcast.err.log"
     Write-Host 'depthcast を起動'
 }

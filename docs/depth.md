@@ -28,6 +28,34 @@ powershell -ExecutionPolicy Bypass -File tools\depthcast\stop.ps1
 キー（SRDDepth の窓）: ↑↓ 立体の強さ、←→ 全体を前後へ、R 既定に戻す。
 ブラウザの操作も SRDDepth の窓からできる: ホイール・PageDown/PageUp・N/B で次/前の動画（ページに ↓↑ キーを送る）、Space で再生/一時停止、M で音を出す（UDP 127.0.0.1:9334 → depthcast → CDP）。設定は `%USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Depth\depth.json`。
 
+## 手で操作する（ELF-MN1 のカメラ、試作・既定 OFF）
+
+ELF-MN1 は SRD のアプリが動いている間だけ USB カメラ「SR Display MN」として見え、IR と深度を交互に出している。
+`tools/depthcast/handnav.py` が IR だけを読み（OpenCV の Media Foundation で生のまま、480x656 の 16bit）、MediaPipe Hand Landmarker で手の 21 点を取って
+SRDDepth.exe へ UDP 127.0.0.1:9335 で送る（`DepthSurface.HandCommands`）。音・サイト・位置・3D の設定は SRDDepth が持ち、next / prev はそこから 9334 で depthcast に戻る。
+
+起動: `start.ps1 -Hand`（または `depthcast.py --hand`、`%LOCALAPPDATA%\SRDDepth\hand.json` に `{"enabled": true}`。ほかの項目は handnav.DEFAULTS を上書き）。
+
+| 手の形 | 動き（見ている人から見た向き。右手・左手どちらも同じ） | 操作 |
+|---|---|---|
+| 指さし（人差し指だけ） | 指先を上へ / 下へ（手のひらの幅の 1.2 倍以上を 0.45 秒以内） | 次 / 前の動画 |
+| 指さし | 大きく左へ / 右へ（幅の 2 倍以上） | 次 / 前のサイト |
+| パー | 0.5 秒止める → 押す / 引く | 奥へ / 手前へ |
+| パー | 止めたまま外側へ / 内側へ傾ける | 3D を強く / 弱く（右手は時計回り、左手は反時計回りが外側） |
+| グー → パー | 1 回 | 音のあり・なし |
+
+送ったあとの最初の反対向きの動き（指を戻す動き）は数えない。手を下ろすか形を変えると調整は決まって保存される。
+カメラは同時に 1 つのアプリしか開けない。手は 30 コマ/秒、1 コマ 6〜9ms（CPU）、深度の fps はほぼ変わらない（X3 で 27.0 → 26.8）。
+
+必要なもの（venv depth）: `mediapipe`（--no-deps で入れて opencv を差し替えない。足りない absl-py・flatbuffers~=25.9・certifi・sounddevice・matplotlib を足す）。
+手のモデルはリポジトリに入れない。Google の配布物（Apache-2.0）を `depth\Models\hand_landmarker.task` に置く:
+
+```
+curl -L -o depth\Models\hand_landmarker.task https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+```
+
+配布パッケージにはまだ入れていない（入れる時は MediaPipe とモデルの Apache-2.0 を THIRD_PARTY_LICENSES に足す）。
+
 ## 手元の動画を流す（撮影・デモ用）
 
 `ドキュメント\SRDViewer\Clips` に mp4 を置いて `python tools\depthcast\clips.py --open`（専用 Chrome が起動していること）。
@@ -76,4 +104,4 @@ powershell -ExecutionPolicy Bypass -File tools\depthcast\stop.ps1
 
 ## ライセンス
 
-Depth Anything V2 **Small は Apache-2.0**。Base / Large は CC-BY-NC-4.0 なので、配布・公開するものには使わない。
+Depth Anything V2 **Small は Apache-2.0**。手の操作の MediaPipe と hand_landmarker.task も Apache-2.0。Base / Large は CC-BY-NC-4.0 なので、配布・公開するものには使わない。

@@ -427,6 +427,32 @@ def start_command_listener(tracker):
     threading.Thread(target=loop, daemon=True, name="cmd").start()
 
 
+def start_hand(flag):
+    """手の操作（handnav.py）。既定は切ってある。--hand か %LOCALAPPDATA%\\SRDDepth\\hand.json の enabled で入る。
+    hand.json のほかの項目は handnav.DEFAULTS を上書きする（向きの割り当て、スワイプの量など）。"""
+    import json
+    import os
+    path = os.path.join(os.environ.get("LOCALAPPDATA", "."), "SRDDepth", "hand.json")
+    cfg = {}
+    if os.path.exists(path):
+        try:
+            cfg = json.load(open(path, encoding="utf-8"))
+        except Exception as e:
+            print(f"[depthcast] hand.json が読めない: {e}", flush=True)
+    if not (flag or cfg.get("enabled")):
+        return None
+    try:
+        import handnav
+    except Exception as e:
+        print(f"[depthcast] 手の操作を使えません（MediaPipe が無い?）: {e}", flush=True)
+        return None
+
+    # 送り先は SRDDepth.exe（UDP 9335）。音・サイト・位置・3D の設定は SRDDepth が持っていて、next / prev はそこから 9334 で戻ってくる
+    nav = handnav.HandNav(handnav.udp_sender(), {k: v for k, v in cfg.items() if k != "enabled"},
+                          log=lambda m: print("[depthcast] " + m, flush=True))
+    return nav if nav.start() else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="https://www.tiktok.com/", help="専用 Chrome で最初に開くページ（既定のモード）")
@@ -445,6 +471,8 @@ def main():
     ap.add_argument("--max-color", type=int, default=1920, help="色の長辺の上限")
     ap.add_argument("--dump", help="終わる時の 1 組を png に書き出す（確認用、拡張子なしの名前）")
     ap.add_argument("--seconds", type=float, default=0, help="この秒数で終わる（測定用）")
+    ap.add_argument("--hand", action="store_true",
+                    help="ELF-MN1 のカメラの手で操作する（handnav.py。指さし上下 = 次/前、左右 = サイト、パー = 位置・3D、グーパー = 音）。%%LOCALAPPDATA%%\\SRDDepth\\hand.json の {\"enabled\": true} でも入る")
     a = ap.parse_args()
     if a.url == "clips":  # 手元の動画（ドキュメント\SRDViewer\Clips）
         import clips
@@ -490,6 +518,8 @@ def main():
             print("[depthcast] 起動中の専用 Chrome を使う", flush=True)
         tracker = browser.BrowserTracker()
         start_command_listener(tracker)
+
+    hand = start_hand(a.hand)
 
     fixed = tuple(int(v) for v in a.crop.split(",")) if a.crop else None
     auto = AutoCrop()
@@ -567,7 +597,8 @@ def main():
             cap = (grab.count - capn0) / (now - stat_t) if grab else 0
             capn0 = grab.count if grab else 0
             dd = last[1] if last else np.zeros((0, 0))
-            print(f"[depthcast] {n / (now - stat_t):.1f} fps（取り込み {cap:.0f} fps）, 推論 {inf_ms / max(1, n):.1f} ms, 範囲 {x},{y} {w}x{h}, 深度 {dd.shape[1]}x{dd.shape[0]} 逆深度 {depth.lo or 0:.2f}〜{depth.hi or 0:.2f} 強さ {depth.k or 0:.2f}", flush=True)
+            hs = f", 手 {hand.stats['ir_frames']} コマ {hand.stats['infer_ms']:.1f} ms" if hand else ""
+            print(f"[depthcast] {n / (now - stat_t):.1f} fps（取り込み {cap:.0f} fps）, 推論 {inf_ms / max(1, n):.1f} ms{hs}, 範囲 {x},{y} {w}x{h}, 深度 {dd.shape[1]}x{dd.shape[0]} 逆深度 {depth.lo or 0:.2f}〜{depth.hi or 0:.2f} 強さ {depth.k or 0:.2f}", flush=True)
             if a.prof:
                 k = max(1, P.pop("k", 1))
                 print(f"[depthcast] 内訳 ms（1 枚あたり）: 切り抜き {P.get('crop', 0) / k:.1f}, 縮小・正規化 {P.get('prep', 0) / k:.1f}, 推論＋後処理＋書き込み {inf_ms / max(1, n):.1f}（別スレッド）", flush=True)
