@@ -10,7 +10,7 @@ ELF-MN1 は SRD のアプリが動いている間だけ USB カメラ「SR Displ
   形（止める時間）            動き                                   操作
   指さし ☝（0.3 秒）          指先を上へ / 下へサッと                次 / 前の動画
   ピース ✌（0.3 秒）          左へ / 右へ                            次 / 前のサイト（TikTok → Shorts → 手元の動画）
-  コルナ 🤘（0.5 秒）          そのまま                               音のあり・なし
+  親指 👍（0.8 秒）            そのまま                               音のあり・なし（形を変えるまで 1 回）
   パー ✋（0.8 秒）            押す / 引く                            奥へ / 手前へ
   L 字（親指＋人差し指、0.5 秒）親指と人差し指を開く / 閉じる（ピンチ）3D を強く / 弱く
   グー ✊                      調整を決めて終わる（位置はすぐ、3D は 1 秒。つまむとグーに見えるため）。手を下ろしても決まる
@@ -53,7 +53,7 @@ DEFAULTS = {
     "leave_s": 0.3,           # 別の形がこれだけ続いたらモードを抜ける
     "still_move": 0.25,       # 止めているとみなす動き（手のひらの幅）
     # モードに入るまで止める時間
-    "hold_point": 0.4, "hold_peace": 0.3, "hold_rock": 0.5, "hold_open": 0.8, "hold_gun": 0.5,
+    "hold_point": 0.4, "hold_peace": 0.3, "hold_rock": 0.5, "hold_thumb": 0.8, "hold_open": 0.8, "hold_gun": 0.5,
     # スワイプ（指先の動き ÷ 手のひらの幅）
     "swipe_window_s": 0.45,
     "swipe_v": 1.2,           # 指さしの上下
@@ -136,7 +136,8 @@ def classify(p):
     if (i and m and r) or (m and r and k):
         shape = "open"
     elif not any(ext):
-        shape = "thumb" if thumb else "fist"
+        # 親指を立てる 👍: 親指の先が人差し指の付け根より上（手のひらの幅の 0.4 倍以上）。横に出ただけならグー
+        shape = "thumb" if thumb and (p[4][1] - p[5][1]) / w < -0.4 else "fist"
     elif i and not (m or r or k):
         shape = "gun" if thumb else "point"
     elif i and m and not (r or k):
@@ -265,7 +266,8 @@ class HandTracker:
 
 
 OPP = {"up": "down", "down": "up", "left": "right", "right": "left"}
-MODE_OF = {"point": "nav", "peace": "site", "rock": "sound", "open": "pos", "gun": "depth"}
+MODE_OF = {"point": "nav", "peace": "site", "thumb": "sound", "open": "pos", "gun": "depth"}
+# 音は 2026-12-16 にコルナから親指 👍 に変えた（左手のコルナは IR で 21 点が取れなかった）
 MODE_HUD = {"nav": "送り（上下）", "site": "サイト（左右）", "pos": "位置（押し引き）", "depth": "3D（つまむ）"}
 
 
@@ -328,7 +330,7 @@ class Gestures:
             self.cand, self.cand_n = h["shape"], 1
         if self.cand != self.shape and self.cand_n >= c["shape_frames"]:
             self.shape, self.shape_t = self.cand, t
-            self.sound_done = False if self.shape != "rock" else self.sound_done
+            self.sound_done = False if self.shape != "thumb" else self.sound_done
             if self.mode is None:
                 self.hist.clear()
         if self.ret and t > self.ret[1]:
