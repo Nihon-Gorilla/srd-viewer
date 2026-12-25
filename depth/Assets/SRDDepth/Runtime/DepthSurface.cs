@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.IO;
 using UnityEngine;
@@ -198,7 +198,8 @@ namespace SRDDepth
 
         // ---- 手の操作（depthcast.py --hand の handnav.py から UDP 127.0.0.1:9335）----
         // next / prev: 次・前の動画、site +1 / site -1: サイトを切り替え、sound toggle: 音、
-        // adjust begin → shift <cm>（始めからの差）/ strength <倍率>（始めからの比）→ adjust end（保存）、hud <文字>: 表示だけ
+        // adjust begin → shift <cm>（始めからの差）/ strength <倍率>（始めからの比）→ adjust end（保存）、hud <文字>: 表示だけ、
+        // status {"g":止めるゲージ 0〜1,"t":"文字"}: 認識の状態の板
         public const int HandPort = 9335;
         System.Net.Sockets.UdpClient _handUdp;
         readonly System.Collections.Concurrent.ConcurrentQueue<string> _handCmds = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -207,6 +208,11 @@ namespace SRDDepth
         public string HudText { get; private set; } = "";
         public float HudUntil { get; private set; }
         public bool Adjusting => _adjBase != null;
+        /// <summary>手の認識の状態（handnav が 10 回 / 秒送る。DepthUI が画面の上の板に出す）</summary>
+        public string StatusText { get; private set; } = "";
+        public float StatusGauge { get; private set; }
+        public float StatusAt { get; private set; } = -100f;
+        [Serializable] class HandStatus { public float g; public string t; }
 
         void StartHandListener()
         {
@@ -268,6 +274,10 @@ namespace SRDDepth
                         break;
                     }
                     case "hud": Hud(arg, 1.0f); break;
+                    case "status":
+                        try { var st = JsonUtility.FromJson<HandStatus>(arg); StatusText = st.t ?? ""; StatusGauge = st.g; StatusAt = Time.unscaledTime; }
+                        catch { }
+                        break;
                 }
             }
         }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using UnityEngine;
@@ -47,7 +47,10 @@ namespace SRDDepth
         readonly List<Material> _textMats = new List<Material>();
         Font _font;
         Material _panel, _segTrack, _divider;
-        TextMesh _strength, _hud;
+        TextMesh _strength, _hud, _status;
+        Material _statusBg, _gaugeTrack, _gaugeFill;
+        Transform _gaugeFillT;
+        float _gaugeW, _statusAlpha;
         readonly List<Material> _dots = new List<Material>();
         float _shownUntil;
         Vector2Int _lastCursor;
@@ -120,6 +123,18 @@ namespace SRDDepth
 
             // 手の操作の表示（操作バーの上）
             _hud = Text("", new Vector2(0, panel.yMax + 6 * mm), 4f);
+
+            // 手の認識の状態の板（画面の上。手の操作を使っている間だけ出る）: 今の形・止めるゲージ・モード・値・直近の操作・操作一覧
+            var top = SlantH / 2;
+            var sb = new Rect(-32 * mm, top - 3 * mm - 34 * mm, 64 * mm, 34 * mm);
+            _statusBg = Shape("StatusBg", RoundRect(sb.size, 3 * mm), sb.center, new Color(0.05f, 0.05f, 0.06f, 0.72f), 0);
+            _gaugeW = sb.width - 6 * mm;
+            _gaugeTrack = Shape("GaugeTrack", RoundRect(new Vector2(_gaugeW, 1.2f * mm), 0.6f * mm), new Vector2(0, sb.yMax - 3 * mm), new Color(1, 1, 1, 0.15f), 1);
+            _gaugeFill = Shape("GaugeFill", RoundRect(new Vector2(_gaugeW, 1.2f * mm), 0.6f * mm), new Vector2(0, sb.yMax - 3 * mm), Accent, 2);
+            _gaugeFillT = transform.Find("GaugeFill");
+            _status = Text("", new Vector2(sb.x + 3 * mm, sb.yMax - 5 * mm), 1.7f);
+            _status.anchor = TextAnchor.UpperLeft;
+            _status.alignment = TextAlignment.Left;
 
             _shownUntil = Time.unscaledTime + 6f;
             Font.textureRebuilt += OnFontRebuilt;
@@ -358,6 +373,21 @@ namespace SRDDepth
             var ha = _never ? 0 : Mathf.Clamp01((surface.HudUntil - Time.unscaledTime) / 0.3f);
             _hud.text = surface.HudText;
             _hud.color = new Color(1, 1, 1, 0.95f * ha);
+            // 認識の状態の板: handnav から 1 秒以上届かなければ消す
+            var sv = !_never && Time.unscaledTime - surface.StatusAt < 1f;
+            _statusAlpha = Mathf.MoveTowards(_statusAlpha, sv ? 1 : 0, Time.unscaledDeltaTime * 4f);
+            var sa = Mathf.SmoothStep(0, 1, _statusAlpha);
+            _statusBg.color = new Color(0.05f, 0.05f, 0.06f, 0.72f * sa);
+            _gaugeTrack.color = new Color(1, 1, 1, 0.15f * sa);
+            var gv = Mathf.Clamp01(surface.StatusGauge);
+            _gaugeFill.color = gv >= 1 ? new Color(0.3f, 0.9f, 0.5f, sa) : new Color(Accent.r, Accent.g, Accent.b, sa);
+            if (_gaugeFillT != null)
+            {
+                _gaugeFillT.localScale = new Vector3(Mathf.Max(0.001f, gv), 1, 1);
+                var p = _gaugeFillT.localPosition; p.x = -_gaugeW / 2 * (1 - gv); _gaugeFillT.localPosition = p;
+            }
+            _status.text = surface.StatusText;
+            _status.color = new Color(1, 1, 1, 0.92f * sa);
             foreach (var m in _textMats) if (m.mainTexture != _font.material.mainTexture) m.mainTexture = _font.material.mainTexture;
         }
     }
