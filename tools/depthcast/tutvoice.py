@@ -136,7 +136,11 @@ class Narrator:
                     keep = [n for n in names[:last_step] if n == "ok2"][-1:] + [names[last_step]]
                     pending = [(n, now) for n in keep]
                 name, _ = pending.pop(0)
-                self.player.play(os.path.join(self.dir, name + ".wav"))
+                try:
+                    self.player.play(os.path.join(self.dir, name + ".wav"))
+                    self.log(f"[hand] 声 {name}")
+                except Exception as e:
+                    self.log(f"[hand] 声 {name} を鳴らせません: {e}")
                 self.played.append((now, name))
                 end_at = now + self.len.get(name, 0.5)
                 self._duck(name.startswith(("step", "end", "lost")) or any(n.startswith(("step", "end")) for n, _ in pending))
