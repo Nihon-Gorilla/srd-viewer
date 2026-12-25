@@ -35,6 +35,7 @@ def _anchors():
 
 
 ANCHORS = _anchors()
+DET_TARGET = float(os.environ.get("HANDONNX_DET_TARGET", "90"))   # 手のひら検出から作る四角の目標の角度（ラジアン。下の _det_rect）
 
 
 def _sess(path, threads):
@@ -143,7 +144,9 @@ class HandLandmarkerOnnx:
     @staticmethod
     def _det_rect(b, k):
         x0, y0 = k[0]; x1, y1 = k[2]
-        rot = _norm_angle(math.pi / 2 - math.atan2(-(y1 - y0), x1 - x0))
+        # MediaPipe の hand_detector_graph.cc は rotation_vector_target_angle（ラジアンの欄）に 90 を入れているので、
+        # 目標の角度は 90 ラジアン（= 約 116.6°）になっている。21 点のモデルはこの切り出しで使われているので、同じにする
+        rot = _norm_angle(DET_TARGET - math.atan2(-(y1 - y0), x1 - x0))
         r = Rect((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[2] - b[0], b[3] - b[1], rot)
         return _transform(r, 2.6, 2.6, -0.5)
 

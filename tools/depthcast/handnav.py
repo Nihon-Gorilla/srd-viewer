@@ -254,6 +254,10 @@ class HandTracker:
         k = int(os.environ.get("HANDNAV_K", "51"))
         self.kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
         self.mode = os.environ.get("HANDNAV_PRE", "tophat")
+        # 手を見失っている間、何コマに 1 回、画面を 13 の窓に分けて探すか
+        # ONNX 版は手のひら検出が MediaPipe より重い（1 回 約 9ms）ので 8 コマに 1 回。録画 44 区間で、検出・操作の結果は 4 の時と同じで、
+        # 手が無い時の CPU は MediaPipe（4 コマに 1 回）より少し軽い。最初に手を見つけるまでの時間は 平均 0.06 秒で同じ、最大 1.0 → 1.2 秒
+        self.search_every = int(os.environ.get("HANDNAV_SEARCH_EVERY", "8" if self.backend == "onnx" else "4"))
         self.pad = int(os.environ.get("HANDNAV_PAD", "0"))   # 試し: 96 で左手 ☝ は読めたが、右手 👇 を落とし誤送りが 1 つ出たので既定は 0
         self.last_ms = 0
         self.infer_ms = 0.0
@@ -320,7 +324,7 @@ class HandTracker:
         res = self._take(self.video.detect_for_video(self._img(g), ms), w=(g.shape[1], g.shape[0])); self.how = "video"
         if res is None and self.roi:
             res = self._crop(g, self.roi); self.how = "roi"
-        if res is None and self.miss % 4 == 0:
+        if res is None and self.miss % self.search_every == 0:
             self.how = "search"
             flip = self.searches % 2 == 1
             self.searches += 1

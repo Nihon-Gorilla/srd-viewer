@@ -74,7 +74,7 @@ def convert(src, dst):
     inputs = []
     for i in gin:
         s = shape(i)
-        inputs.append(helper.make_tensor_value_info("input", TensorProto.FLOAT, s))
+        inputs.append(helper.make_tensor_value_info("input", TensorProto.FLOAT, ["N"] + s[1:]))
         nodes.append(helper.make_node("Transpose", ["input"], [name(i)], perm=[0, 3, 1, 2]))
         layout[i] = "nchw"
 
@@ -152,8 +152,10 @@ def convert(src, dst):
             x = O(S.ResizeBilinearOptions)
             hw = cval(ins[1]).astype(np.int64)
             N, H, W_, C = shape(o)
+            _, h0, w0, _ = shape(ins[0])
             mode = "align_corners" if x.AlignCorners() else ("half_pixel" if x.HalfPixelCenters() else "asymmetric")
-            nodes.append(helper.make_node("Resize", [name(ins[0]), "", "", init(np.array([N, C, H, W_], np.int64))], [name(o)],
+            sc = np.array([1, 1, H / h0, W_ / w0], np.float32)   # 大きさでなく倍率で（バッチの数が変わってもよいように）
+            nodes.append(helper.make_node("Resize", [name(ins[0]), "", init(sc)], [name(o)],
                                           mode="linear", coordinate_transformation_mode=mode))
             layout[o] = "nchw"
         elif code == "RESHAPE":
@@ -161,7 +163,10 @@ def convert(src, dst):
             if layout.get(ins[0]) == "nchw":
                 t = tmp("nhwc")
                 nodes.append(helper.make_node("Transpose", [src_], [t], perm=[0, 2, 3, 1])); src_ = t
-            nodes.append(helper.make_node("Reshape", [src_, init(np.array(shape(o), np.int64))], [name(o)]))
+            tgt = np.array(shape(o), np.int64)
+            if tgt[0] == 1:
+                tgt[0] = -1   # バッチ（何枚かまとめて推論できるように）
+            nodes.append(helper.make_node("Reshape", [src_, init(tgt)], [name(o)]))
             layout[o] = "plain"
         elif code == "CONCATENATION":
             x = O(S.ConcatenationOptions)
@@ -209,7 +214,7 @@ def convert(src, dst):
         if layout.get(i) == "nchw":
             t = tmp("nhwc"); nodes.append(helper.make_node("Transpose", [src_], [t], perm=[0, 2, 3, 1])); src_ = t
         nodes.append(helper.make_node("Identity", [src_], [nm]))
-        outputs.append(helper.make_tensor_value_info(nm, TensorProto.FLOAT, shape(i)))
+        outputs.append(helper.make_tensor_value_info(nm, TensorProto.FLOAT, ["N"] + shape(i)[1:]))
     graph = helper.make_graph(nodes, "g", inputs, outputs, inits)
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], producer_name="tfl2onnx")
     model.ir_version = 8
