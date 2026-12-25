@@ -1,15 +1,18 @@
 """配布パッケージ SRDDepth-<版>-win-x64.zip を作る（展開して SRDDepth.exe を起動するだけ）。
 
-  venvs\\depthdist\\Scripts\\python.exe tools\\depthcast\\package.py 0.1.0
+  venvs\\depthdist\\Scripts\\python.exe tools\\depthcast\\package.py 0.1.0 [Unity の書き出しのフォルダ]
 
 前提: depth/Builds/SRDDepth（Unity の書き出し）と depth/Models/da2s_fp16.onnx（export_onnx.py）があること。
 venv depthdist: onnxruntime-directml opencv-python-headless numpy windows-capture pywin32 websocket-client pyinstaller
+  ＋手の操作: mediapipe（と absl-py flatbuffers certifi）。matplotlib・sounddevice は入れない（handnav が無い時は空で代わりにする）
 （PyTorch は入れない。配布版の深度は ONNX Runtime + DirectML）
 
 中身:
   SRDDepth.exe ほか Unity の書き出し        表示（ELF-MN1）
   depthcast\\depthcast.exe, _internal\\      取り込み・深度（SRDDepth.exe が起動する）
   depthcast\\models\\da2s_fp16.onnx          Depth Anything V2 Small（Apache-2.0）
+  depthcast\\models\\hand_landmarker.task     MediaPipe Hand Landmarker（Apache-2.0）。手の操作は既定で切ってある（-depth-hand）
+  SRDDepth (手の操作).cmd                    手の操作を入れて起動する
   README.txt / README.en.txt / LICENSE / THIRD_PARTY_LICENSES.txt
 """
 import glob
@@ -25,9 +28,10 @@ ver = sys.argv[1] if len(sys.argv) > 1 else "0.1.0"
 name = f"SRDDepth-{ver}-win-x64"
 out_root = os.path.join(ROOT, "depth", "Builds", "pkg")
 stage = os.path.join(out_root, name)
-unity = os.path.join(ROOT, "depth", "Builds", "SRDDepth")
+unity = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(ROOT, "depth", "Builds", "SRDDepth")
 model = os.path.join(ROOT, "depth", "Models", "da2s_fp16.onnx")
-for p in (unity, model):
+hand_model = os.path.join(ROOT, "depth", "Models", "hand_landmarker.task")
+for p in (unity, model, hand_model):
     if not os.path.exists(p):
         sys.exit("見つからない: " + p)
 
@@ -46,14 +50,33 @@ for n in os.listdir(unity):
 work = os.path.join(out_root, "_pyi")
 subprocess.check_call([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--console", "--name", "depthcast",
                        "--distpath", stage, "--workpath", os.path.join(work, "build"), "--specpath", work,
-                       "--paths", HERE, "--hidden-import", "browser", "--hidden-import", "clips",
+                       "--paths", HERE, "--hidden-import", "browser", "--hidden-import", "clips", "--hidden-import", "handnav",
+                       "--collect-binaries", "mediapipe", "--collect-data", "mediapipe",
                        "--exclude-module", "torch", "--exclude-module", "transformers", "--exclude-module", "tkinter",
-                       "--exclude-module", "matplotlib", os.path.join(HERE, "depthcast.py")])
+                       "--exclude-module", "matplotlib", "--exclude-module", "sounddevice", os.path.join(HERE, "depthcast.py")])
 # OpenCV の動画入出力（ffmpeg、約 30MB）は使わない
 for f in glob.glob(os.path.join(stage, "depthcast", "_internal", "cv2", "opencv_videoio_ffmpeg*.dll")):
     os.remove(f)
 os.makedirs(os.path.join(stage, "depthcast", "models"))
 shutil.copy2(model, os.path.join(stage, "depthcast", "models", "da2s_fp16.onnx"))
+shutil.copy2(hand_model, os.path.join(stage, "depthcast", "models", "hand_landmarker.task"))
+# 手の操作を入れて起動する（ショートカットにオプションを足さなくてよいように）
+with open(os.path.join(stage, "SRDDepth (手の操作).cmd"), "w", encoding="ascii", newline="\r\n") as f:
+    f.write('@echo off\nstart "" "%~dp0SRDDepth.exe" -depth-hand\n')
+
+# 2b. ビルドした PC のパス（ユーザー名を含む）を消す。DLL の中のデバッグ情報（PDB の場所）に残っているので、
+#     同じ長さの "_" に置き換える（実行には使われない）
+import re
+_pdb = re.compile(rb"[A-Za-z]:\\Users\\[^\x00\r\n\"<>|]*?\\(?=[^\\\x00]+\.pdb)", re.I)
+for dp, _, fs in os.walk(stage):
+    for fn in fs:
+        if fn.lower().endswith((".dll", ".exe", ".pyd")):
+            fp = os.path.join(dp, fn)
+            b = open(fp, "rb").read()
+            nb = _pdb.sub(lambda m: b"_" * len(m.group()), b)
+            if nb != b:
+                open(fp, "wb").write(nb)
+                print("パスを消した:", os.path.relpath(fp, stage))
 
 # 3. 説明とライセンス
 shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(stage, "LICENSE"))
@@ -72,7 +95,8 @@ def dist_licenses(pkg_glob):
     return "\n\n".join(texts)
 
 
-plugin = os.path.join(ROOT, "unity", "Assets", "SRDisplayUnityPlugin")
+plugin = next(p for p in (os.path.join(ROOT, "unity", "Assets", "SRDisplayUnityPlugin"), os.path.join(ROOT, "depth", "Assets", "SRDisplayUnityPlugin"))
+              if os.path.exists(os.path.join(p, "LICENSE.txt")))
 parts = [
     ("Spatial Reality Display Unity Plugin (Sony Corporation) - BSD 3-Clause",
      open(os.path.join(plugin, "LICENSE.txt"), encoding="utf-8").read() + "\n\n" + open(os.path.join(plugin, "NOTICE.txt"), encoding="utf-8").read()),
@@ -83,6 +107,14 @@ parts = [
      "\n\n".join(open(os.path.join(site, "onnxruntime", n), encoding="utf-8", errors="replace").read() for n in ("LICENSE", "ThirdPartyNotices.txt"))),
     ("DirectML (DirectML.dll, Microsoft) - redistributed as part of the onnxruntime-directml package",
      "DirectML is distributed under the Microsoft DirectML license terms (https://www.nuget.org/packages/Microsoft.AI.DirectML/)."),
+    ("MediaPipe (Google) - Apache License 2.0\nhttps://github.com/google-ai-edge/mediapipe", dist_licenses("mediapipe-*.dist-info")),
+    ("MediaPipe Hand Landmarker model (hand_landmarker.task, Google) - Apache License 2.0\n"
+     "Model card: https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Hand%20Tracking%20(Lite_Full)%20with%20Fairness%20Oct%202021.pdf",
+     "Licensed under the Apache License, Version 2.0 (stated in the model card). See LICENSE in this package for the full text.\n"
+     "Used unchanged. Intended use per the model card: gesture recognition and hand control."),
+    ("absl-py - Apache License 2.0", dist_licenses("absl_py-*.dist-info")),
+    ("FlatBuffers - Apache License 2.0", dist_licenses("flatbuffers-*.dist-info")),
+    ("certifi - MPL-2.0 (https://github.com/certifi/python-certifi)", dist_licenses("certifi-*.dist-info")),
     ("OpenCV - Apache License 2.0", dist_licenses("opencv_python_headless-*.dist-info")),
     ("NumPy - BSD 3-Clause and bundled libraries", dist_licenses("numpy-*.dist-info")),
     ("windows-capture - MIT", dist_licenses("windows_capture-*.dist-info")),

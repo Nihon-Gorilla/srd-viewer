@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -38,7 +38,7 @@ namespace SRDDepth
         /// <summary>
         /// 配布版: exe の隣の depthcast\depthcast.exe（取り込み・深度・専用 Chrome）を起動し、終わる時に止める。
         /// 開発中（tools\depthcast\start.ps1 で Python 版を動かしている時）は、すでに動いていれば何もしない。
-        /// -depth-url &lt;URL&gt; で最初に開くページ、-depth-gpu &lt;n&gt; で深度に使う GPU（DXGI の順）。
+        /// -depth-url &lt;URL&gt; で最初に開くページ、-depth-gpu &lt;n&gt; で深度に使う GPU（DXGI の順）、-depth-hand で手の操作。
         /// </summary>
         static void StartHelper()
         {
@@ -57,6 +57,7 @@ namespace SRDDepth
             }
             var args = "--url \"" + (url ?? "https://www.tiktok.com/foryou") + "\"";
             if (Arg("-depth-gpu") != null) args += " --device " + Arg("-depth-gpu");
+            if (Has("-depth-hand")) args += " --hand";   // 手の操作（ELF-MN1 のカメラ）。初めての時は練習が出る
             var log = System.IO.Path.Combine(Application.persistentDataPath, "depthcast.log");
             try
             {

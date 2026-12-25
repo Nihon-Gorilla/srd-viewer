@@ -198,6 +198,18 @@ def hand_from_points(p, side=None):
             "index_dir": math.degrees(math.atan2(float(p[8][0] - p[5][0]), float(p[5][1] - p[8][1])))}
 
 
+def _stub_matplotlib():
+    """MediaPipe は描画用の関数のためだけに matplotlib.pyplot を読み込む（手の推論では使わない）。
+    配布版は matplotlib を同梱しない（約 40MB 増えるため）ので、無い時だけ空のモジュールで代わりにする。"""
+    try:
+        import matplotlib.pyplot  # noqa: F401
+    except ImportError:
+        import types
+        mpl = types.ModuleType("matplotlib"); plt = types.ModuleType("matplotlib.pyplot")
+        mpl.pyplot = plt
+        sys.modules.setdefault("matplotlib", mpl); sys.modules.setdefault("matplotlib.pyplot", plt)
+
+
 class HandTracker:
     """IR コマ → 手の情報（hand_from_points）。
     1. 全体を VIDEO モード（前のコマの手を追う）で見る
@@ -209,6 +221,7 @@ class HandTracker:
 
     def __init__(self, model):
         import cv2
+        _stub_matplotlib()
         import mediapipe as mp
         from mediapipe.tasks import python as mpt
         from mediapipe.tasks.python import vision

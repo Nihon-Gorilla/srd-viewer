@@ -483,7 +483,20 @@ def main():
                     help="手の操作を、最初の練習から始める（練習は初回だけ自動で出る。SRDDepth の T キーでも出せる）")
     ap.add_argument("--hand", action="store_true",
                     help="ELF-MN1 のカメラの手で操作する（handnav.py。指さし上下 = 次/前、左右 = サイト、パー = 位置・3D、グーパー = 音）。%%LOCALAPPDATA%%\\SRDDepth\\hand.json の {\"enabled\": true} でも入る")
+    ap.add_argument("--selftest-hand", action="store_true",
+                    help="手のモデルが読めて推論できるかだけ確かめて終わる（配布版の確認用。カメラ・UDP は使わない）")
     a = ap.parse_args()
+    if a.selftest_hand:
+        import numpy as np
+        import handnav
+        m = handnav.find_hand_model()
+        if not m:
+            print("[depthcast] selftest-hand: 手のモデル（models/hand_landmarker.task）が無い", flush=True); sys.exit(1)
+        t = handnav.HandTracker(m)
+        g = np.zeros((480, 640), np.uint8)
+        t.image.detect(t._img(g))
+        print("[depthcast] selftest-hand: OK " + m, flush=True)
+        __import__("os")._exit(0)   # MediaPipe の後片付けが終了時に例外を出すので、そのまま終わる
     if a.url == "clips":  # 手元の動画（ドキュメント\SRDViewer\Clips）
         import clips
         a.url = clips.write_page()[0]

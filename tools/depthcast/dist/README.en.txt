@@ -29,9 +29,23 @@ Controls (in the SRDDepth window)
   R                                 reset depth settings
   Alt+F4                            quit
 
+Hand control (ELF-MN1 camera, off by default)
+  Start with "SRDDepth (手の操作).cmd" (or add -depth-hand to SRDDepth.exe) to control it with your hand.
+  The first time, a short tutorial appears (T shows or skips it at any time).
+  Hold your hand 20-50 cm from the screen. Every gesture starts with a quick fist, then the shape within 1 s:
+    fist -> index finger up: previous video     fist -> index finger down: next video
+    fist -> peace sign moved left/right (palm toward you): switch site
+    fist -> thumbs up: sound on/off
+    fist -> open hand held 3 s: settings (push/pull = position, L-shape + wrist turn = depth, fist 2 s = save)
+  H shows/hides the hand status. Mouse and keys keep working when the camera is unavailable.
+  Hand inference runs on this PC only; camera images are never sent anywhere. However, the bundled MediaPipe
+  (Google) sends performance and usage metrics of MediaPipe to Google while hand control is on (no images;
+  https://policies.google.com/privacy). Do not use hand control if you do not want this.
+
 Options
   -depth-url <URL>   first page to open (default https://www.tiktok.com/)
   -depth-gpu <n>     GPU index for depth estimation
+  -depth-hand        enable hand control
 
 Logs: %USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Depth\ (Player.log, depthcast.log)
 
