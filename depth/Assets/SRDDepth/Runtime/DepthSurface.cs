@@ -202,6 +202,7 @@ namespace SRDDepth
             if (Input.GetKeyDown(KeyCode.PageUp) || Input.GetKeyDown(KeyCode.B)) Send("prev");
             if (Input.GetKeyDown(KeyCode.Space)) Send("toggle");
             if (Input.GetKeyDown(KeyCode.T)) Send("tutorial");   // 手の操作の練習を始める / 飛ばす
+            if (Input.GetKeyDown(KeyCode.V)) Send("tutvoice");   // 練習の声のあり・なし（動画の音 M とは別）
             if (Input.GetKeyDown(KeyCode.M)) Sound = !Sound;
             if (Input.GetKeyDown(KeyCode.UpArrow)) Stronger(true);
             if (Input.GetKeyDown(KeyCode.DownArrow)) Stronger(false);
@@ -228,7 +229,7 @@ namespace SRDDepth
         /// <summary>状態の板を出していない時に出す最小限の 1 行（設定モードの中だけ。handnav の m）</summary>
         public string StatusMin { get; private set; } = "";
         public float StatusAt { get; private set; } = -100f;
-        [Serializable] public class HandTut { public int i, n, s; public string icon, title, text, stage, gl; public float g, g2 = -1; }
+        [Serializable] public class HandTut { public int i, n, s; public string icon, title, text, stage, gl, hs; public float g, g2 = -1; }
         [Serializable] class HandStatus { public float g; public string t, s, m; public HandTut tut; }
         /// <summary>手の操作の練習（handnav が status の tut で送る。n == 0 なら練習していない）</summary>
         public HandTut Tutorial { get; private set; }

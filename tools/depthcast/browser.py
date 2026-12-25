@@ -43,6 +43,7 @@ DISMISS_JS = r"""
 })()
 """
 
+DUCK_JS = "(() => { for (const v of document.querySelectorAll('video')) { if (%s) { if (v.dataset.srdVol === undefined) { v.dataset.srdVol = v.volume; v.volume = v.volume * 0.35; } } else if (v.dataset.srdVol !== undefined) { v.volume = +v.dataset.srdVol; delete v.dataset.srdVol; } } })()"
 SOUND_JS = "(() => { let n = 0; for (const v of document.querySelectorAll('video')) if (v.muted !== %s) { v.muted = %s; if (!v.muted && v.volume === 0) v.volume = 1; n++; } return n; })()"
 
 FIND_VIDEO_JS = r"""
@@ -258,6 +259,10 @@ class BrowserTracker:
     def command(self, cmd):
         """SRDDepth の窓からの操作をページへ送る。next / prev: ↓↑ キー（次/前の動画）、
         toggle: 再生と一時停止、unmute: 音を出す、open <URL>: 前のタブでページを開く、clips: 手元の動画（clips.py）。"""
+        if cmd in ("duck on", "duck off"):
+            # 練習の声の間だけ、動画の音量を 35% に下げる（元の音量は動画に覚えさせて戻す）
+            self.duck = cmd == "duck on"
+            return
         if cmd in ("unmute", "sound on", "sound off"):
             # 音の有り無しは覚えておき、見回りのたび（0.3 秒ごと）にかけ直す（TikTok・Shorts は次の動画を消音で始める）
             self.sound = cmd != "sound off"
@@ -318,6 +323,10 @@ class BrowserTracker:
             if getattr(self, "sound", None) is not None:
                 m = "false" if self.sound else "true"
                 tg.eval(SOUND_JS % (m, m))
+            if getattr(self, "duck", None) is not None:
+                tg.eval(DUCK_JS % ("true" if self.duck else "false"))
+                if not self.duck:
+                    self.duck = None
             return tg.eval(FIND_VIDEO_JS)
         except Exception:
             self._targets.pop(t["id"], None)

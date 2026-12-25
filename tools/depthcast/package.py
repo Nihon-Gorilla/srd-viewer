@@ -14,6 +14,7 @@ venv depthdist: onnxruntime-directml opencv-python-headless numpy windows-captur
   depthcast\\depthcast.exe, _internal\\      取り込み・深度（SRDDepth.exe が起動する）
   depthcast\\models\\da2s_fp16.onnx          Depth Anything V2 Small（Apache-2.0）
   depthcast\\models\\hand_palm.onnx, hand_lm.onnx  MediaPipe Hands のモデルを ONNX にしたもの（Apache-2.0）。手の操作は既定で切ってある（-depth-hand）
+  depthcast\\models\\voice\\*.wav             手の操作の練習の声（make_tutorial_voice.py で VOICEVOX から作る）と合図の音
   SRDDepth (手の操作).cmd                    手の操作を入れて起動する
   README.txt / README.en.txt / LICENSE / THIRD_PARTY_LICENSES.txt
 """
@@ -53,7 +54,7 @@ work = os.path.join(out_root, "_pyi")
 subprocess.check_call([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--console", "--name", "depthcast",
                        "--distpath", stage, "--workpath", os.path.join(work, "build"), "--specpath", work,
                        "--paths", HERE, "--hidden-import", "browser", "--hidden-import", "clips", "--hidden-import", "handnav",
-                       "--hidden-import", "handonnx",
+                       "--hidden-import", "handonnx", "--hidden-import", "tutvoice",
                        "--exclude-module", "torch", "--exclude-module", "transformers", "--exclude-module", "tkinter",
                        "--exclude-module", "matplotlib", "--exclude-module", "sounddevice", "--exclude-module", "mediapipe",
                        os.path.join(HERE, "depthcast.py")])
@@ -64,6 +65,14 @@ os.makedirs(os.path.join(stage, "depthcast", "models"))
 shutil.copy2(model, os.path.join(stage, "depthcast", "models", "da2s_fp16.onnx"))
 for p in hand_models:
     shutil.copy2(p, os.path.join(stage, "depthcast", "models", os.path.basename(p)))
+# 練習の声（無くても動く。無ければ声なし）。クレジットは voice\CREDIT.txt から THIRD_PARTY_LICENSES に入れる
+voice = os.path.join(ROOT, "depth", "Models", "voice")
+voice_credit = ""
+if os.path.exists(os.path.join(voice, "step1.wav")):
+    shutil.copytree(voice, os.path.join(stage, "depthcast", "models", "voice"))
+    voice_credit = open(os.path.join(voice, "CREDIT.txt"), encoding="utf-8").read()
+else:
+    print("注意: depth/Models/voice が無いので、練習の声なしで作ります")
 # 手の操作を入れて起動する（ショートカットにオプションを足さなくてよいように）
 with open(os.path.join(stage, "SRDDepth (手の操作).cmd"), "w", encoding="ascii", newline="\r\n") as f:
     f.write('@echo off\nstart "" "%~dp0SRDDepth.exe" -depth-hand\n')
@@ -118,6 +127,9 @@ parts = [
      "Modified: the two TensorFlow Lite models in hand_landmarker.task were converted to ONNX (hand_palm.onnx, hand_lm.onnx)\n"
      "by tools/depthcast/hand_tfl2onnx.py in the SRDDepth source. Weights are unchanged (float16). The MediaPipe runtime is not included.\n"
      "Intended use per the model card: gesture recognition and hand control."),
+] + ([("Tutorial voice (depthcast/models/voice/step*.wav, end.wav, lost.wav) - made with VOICEVOX",
+       voice_credit + "\nVOICEVOX: https://voicevox.hiroshiba.jp/ (each voice is used under its character's terms of use)")]
+     if voice_credit else []) + [
     ("OpenCV - Apache License 2.0", dist_licenses("opencv_python_headless-*.dist-info")),
     ("NumPy - BSD 3-Clause and bundled libraries", dist_licenses("numpy-*.dist-info")),
     ("windows-capture - MIT", dist_licenses("windows_capture-*.dist-info")),

@@ -421,6 +421,10 @@ def start_command_listener(tracker):
         while True:
             try:
                 cmd = sock.recv(4096).decode("utf-8", "ignore").strip()
+                if cmd == "tutvoice":          # V キー（練習の声のあり・なし）
+                    if HAND is not None:
+                        HAND.voice_toggle()
+                    continue
                 if cmd == "tutorial":          # 操作バーの「練習」（手の操作の練習を始める / 飛ばす）
                     if HAND is not None:
                         HAND.tutorial_toggle()
@@ -497,6 +501,9 @@ def main():
         t.image.detect(t._img(g))
         r = t.image.detect(t._img(g))
         print(f"[depthcast] selftest-hand: OK {t.backend} {m}", flush=True)
+        import os, tutvoice, winsound   # 練習の声（鳴らさない。読み込めるかとファイルの数だけ）
+        vd = tutvoice.voice_dir()
+        print(f"[depthcast] selftest-voice: {len([f for f in os.listdir(vd) if f.endswith('.wav')]) if vd else 0} wav {vd}", flush=True)
         __import__("os")._exit(0)   # MediaPipe の後片付けが終了時に例外を出すので、そのまま終わる
     if a.url == "clips":  # 手元の動画（ドキュメント\SRDViewer\Clips）
         import clips
@@ -545,6 +552,8 @@ def main():
 
     global HAND
     hand = HAND = start_hand(a.hand or a.hand_tutorial, a.hand_tutorial)
+    if hand is not None and "tracker" in locals() and hasattr(tracker, "command"):
+        hand.on_duck = lambda on: tracker.command("duck on" if on else "duck off")   # 練習の声の間だけ動画の音を下げる
 
     fixed = tuple(int(v) for v in a.crop.split(",")) if a.crop else None
     auto = AutoCrop()

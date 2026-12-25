@@ -92,6 +92,7 @@ DEFAULTS = {
     "rot_deg_per_double": 90.0,   # L 字をこれだけ回すと 3D が 2 倍（右回り = 強く）
     "rot_dead_deg": 8.0,          # 回転の遊び
     "settings_idle_s": 10.0,      # 何もしないままこれだけたったら、入る前の値に戻して抜ける（保存しない）
+    "settings_lost_s": 0.8,       # 設定モードの中で手を見失っても、これだけは待つ（値は止めておく）。過ぎたら手を下ろした扱いで元の値に戻して抜ける
     "settings_exit_fist_s": 2.0,  # グーをこれだけ止めたら決定（保存）。これだけが保存
     "sound_repeat_s": 1.5,
     "log_points": False,      # 21 点の記録（%LOCALAPPDATA%\\SRDDepth\\hand_*.csv）
@@ -223,6 +224,7 @@ class HandTracker:
     2. 見つからなければ、前に手があった所の周りを切り出して拡大して見る
     3. それでも無ければ 4 コマに 1 回、画面を 13 の窓に分けて拡大して探す（1 回おきに左右反転も）
     ELF のカメラは広角で、腕を伸ばさない手は小さく暗いので、全体だけだとグー・コルナ・左手などを見落とした（2026-12-16 の録画）。"""
+    RECENT = 15               # 見失ってからこのコマ数（0.5 秒）は密に探す
     WINS = [(x, y, 240, 320) for y in (100, 260, 320) for x in (0, 120, 240)] + \
            [(x, y, 320, 320) for y in (160, 320) for x in (0, 160)]
 
@@ -265,6 +267,7 @@ class HandTracker:
         self.raw_label = None
         self.roi = None
         self.miss = 0
+        self.hit, self.dense = 0, False
         self.searches = 0
         self.how = None
         self.world = None
@@ -322,9 +325,18 @@ class HandTracker:
         ms = max(int(t * 1000), self.last_ms + 1); self.last_ms = ms
         t0 = time.perf_counter()
         res = self._take(self.video.detect_for_video(self._img(g), ms), w=(g.shape[1], g.shape[0])); self.how = "video"
-        if res is None and self.roi:
+        # 見失った直後（RECENT コマ）は、最後に手があった所の切り出しを毎コマ見て、全体の窓も 2 コマに 1 回探す。
+        # 長く見えない時だけ search_every に 1 回（手が無い時の CPU を抑える）。
+        # 2026-12-25: ONNX 版で窓を 8 コマに 1 回にしたら、一瞬見失った手を 6 コマ（0.2 秒）以内につかみ直せず、
+        # 設定モードが終わって練習が 6/9 に戻った（rc3）。見失った直後は MediaPipe 版（4 コマに 1 回）より密に探す
+        # 密に探すのは、手を 10 コマ以上続けて追えていた後だけ（手が無い時の 1 コマだけの見誤りで密に探し続けない。
+        # そうしないと、手が無い時の CPU が 1 コアの 174% → 343% に増えた）
+        if self.miss == 0:
+            self.dense = self.hit >= 10
+        recent = self.dense and self.miss < self.RECENT
+        if res is None and self.roi and (self.miss == 0 or recent):
             res = self._crop(g, self.roi); self.how = "roi"
-        if res is None and self.miss % self.search_every == 0:
+        if res is None and self.miss % (2 if recent else self.search_every) == 0:
             self.how = "search"
             flip = self.searches % 2 == 1
             self.searches += 1
@@ -334,10 +346,14 @@ class HandTracker:
                     break
         self.infer_ms = (time.perf_counter() - t0) * 1000
         if res is None:
-            self.points, self.roi = None, None
+            self.points = None
+            self.hit = 0
             self.miss += 1
+            if not recent:
+                self.roi = None
             return None
         self.miss = 0
+        self.hit += 1
         p, self.raw_label = res
         self.points = p
         H_, W_ = g.shape
@@ -367,7 +383,7 @@ class Gestures:
         self.ret = None            # (向き, 期限): 送った向きと反対の最初の動きを数えない
 
     def _reset(self):
-        self.lost = 0
+        self.lost, self.lost_t = 0, 0.0
         self.shape, self.shape_t = None, 0.0   # 決まった形と、そうなった時刻
         self.cand, self.cand_n = None, 0
         self.other_since = None    # モードと違う形が始まった時刻
@@ -411,7 +427,11 @@ class Gestures:
         c, out = self.c, []
         if h is None or h["size"] < c["min_size"]:
             self.lost += 1
-            if self.lost >= 6:     # 0.2 秒見えなければ手が離れた（設定中なら元の値に戻す）
+            if self.lost == 1:
+                self.lost_t = t
+            # 0.2 秒見えなければ手が離れた。設定モードの中は settings_lost_s まで待つ（2026-12-25: 一瞬の見失いで調整中の値が消えた）
+            gone = self.lost >= 6 and (self.adj is None or t - self.lost_t >= c["settings_lost_s"])
+            if gone:
                 if self.adj is not None:
                     out.append("hud 設定をやめました（元の値）")
                 self._leave(out, cancel=True)
@@ -420,6 +440,8 @@ class Gestures:
             return out
         if self.lost >= 2:
             self.armed = False     # 見失った後に見つけ直した所は位置が跳ぶので、止まるまで送らない
+            if self.adj is not None:
+                self.adj["sub"] = None   # 設定の中: 値はそのまま、手を止め直したらそこを新しい基準にして続ける
         self.lost = 0
         # 形はコマ数そろってから切り替える（一瞬の見誤りで切り替えない）
         if h["shape"] == self.cand:
@@ -544,6 +566,14 @@ class Gestures:
                         out.append(c[d])
                 self._leave(out)            # グー 1 回で 1 回
         return out
+
+    def enter_settings(self, t, h):
+        """設定モードに入った状態にする（練習で、見失って抜けた後に入り直す時だけ使う。コマンドは出さない）"""
+        self.mode, self.other_since, self.armed, self.gate = "settings", None, False, None
+        self.adj = {"sub": None, "shift": 0.0, "strength": 1.0, "base": None, "sent": {}, "t": -1e9, "active": t}
+        self.hist.clear()
+        if h is not None:
+            self.hist.append((t, h["tip"][0], h["tip"][1], h["size"], h["palm"][0], h["palm"][1], h["pinch"]))
 
     def _settings(self, t, h):
         """設定モードの中。パーを止める → 押し引きで位置。L 字 → 回して 3D の強さ。グー・5 秒何もしない・手を下ろすで決定。
@@ -754,13 +784,18 @@ class Tutorial:
     STRENGTH_NEED = 1.3       # 倍（遊び 8° + 約 34° 回す）
     HOLD = 0.3
 
+    LOST_SHOW = 0.3           # これだけ手が見えなければ「手を戻して」と出す
+
     def __init__(self, cfg):
         self.g = Gestures(cfg)     # 練習用（コマンドは捨てる）
         self.i, self.prog, self.done_at = 0, 0.0, None
+        self.seen_t, self.lost_t = None, None   # 最後に手が見えた時刻 / 見えなくなった時刻
+        self.cues = ["step1"]                 # 声・音の合図（HandNav が取り出して鳴らす）
         self._new_step()
 
     def _new_step(self):
         self.s1, self.prog, self.g2 = False, 0.0, None
+        self.fist_ok = False                 # グー（①の前半）を認識した
         self.vals = collections.deque()      # (t, 値) 押し引き・回転
         self.v0 = None
         self.best = [0.0, 0.0]               # 前 / 後ろ（右 / 左）に続けた量
@@ -788,6 +823,12 @@ class Tutorial:
         g = self.g
         key = self.STEPS[self.i][0] if self.i < len(self.STEPS) else None
         ok = False
+        here = h is not None and h["size"] >= g.c["min_size"]
+        if here:
+            self.seen_t, self.lost_t = t, None
+        elif self.lost_t is None:
+            self.lost_t = t
+        s1_was = self.s1
         if key == "place":
             self.s1 = self.s1 or h is not None
             good = h is not None and h["size"] >= g.c["min_size"] and 0.15 < h["palm"][1] / 480.0 < 0.85
@@ -795,6 +836,8 @@ class Tutorial:
             ok = self.prog >= 1.0
         elif key in ("prev", "next", "site", "sound", "settings"):
             want = {"prev": "point", "next": "point", "site": "peace", "sound": "thumb", "settings": "open"}[key]
+            if g.shape == "fist" and t - g.shape_t >= g.c["gate_fist_s"]:
+                self.fist_ok = True
             if g.shape == want and (self._gated() or g.mode is not None):
                 self.s1 = True
             if key in ("prev", "next"):
@@ -807,10 +850,17 @@ class Tutorial:
                 ok = "adjust begin" in cmds
             self.prog = 1.0 if ok else (g.status(t, h, [])["g"] if self.s1 else 0.0)
         elif key in ("shift", "strength", "save"):
-            if g.mode != "settings" and not any(c.startswith("hud 決定") for c in cmds):
-                self.i = 5                           # 設定から出てしまった → 入るところからやり直し
-                self._new_step()
-                return False
+            if g.mode != "settings":
+                # 練習では、見失った・時間切れ・早めのグー 2 秒などで設定から出ても、6 に戻さない。
+                # 手が見えたら設定に入り直して、このステップの続きから（済んだ側のゲージは残す）。実際の操作の動きは変えない
+                if key == "save" and any(c.startswith("hud 決定") for c in cmds):
+                    pass                             # 9: グー 2 秒の保存はこのステップの合格（下で数える）
+                elif here:
+                    g.enter_settings(t, h)
+                    self.v0 = None
+                    self.vals.clear()
+                else:
+                    return False                     # 手が戻るまで待つ（ゲージ・済んだ印はそのまま）
             a = g.adj or {}
             if key == "shift":
                 self.s1 = self.s1 or a.get("sub") == "pos"
@@ -824,33 +874,67 @@ class Tutorial:
                 self.prog, self.g2 = f, b
                 ok = f >= 1.0 and b >= 1.0
             else:
-                self.s1 = self.s1 or g.shape == "fist"
+                self.s1 = self.s1 or (g.shape == "fist" and g.mode == "settings")
                 ok = any(c.startswith("hud 決定") for c in cmds)
                 self.prog = 1.0 if ok else (min(1.0, (t - g.shape_t) / g.c["settings_exit_fist_s"]) if g.shape == "fist" else 0.0)
+        if self.s1 and not s1_was and not ok and key != "place":   # 置き場所は手が見えただけなので鳴らさない
+            self.cues.append("ok1")
         if ok:
             self.i += 1
             self._new_step()
             self.ok_at = t
+            self.cues.append("ok2")
             if self.i >= len(self.STEPS):
                 self.done_at = t
+                self.cues.append("end")
+            else:
+                self.cues.append(f"step{self.i + 1}")
         return self.done_at is not None and t - self.done_at > 2.5
+
+    def _hands(self, k):
+        """icon の手ごとの状態（数字の列）: 1 = いま認識している（色を変える）、2 = 済んだ（チェック）、3 = 両方、0 = どちらでもない"""
+        g = self.g
+        here = self.lost_t is None and self.seen_t is not None
+        cur = g.shape if here else None
+        want = {"prev": "point", "next": "point", "site": "peace", "sound": "thumb", "settings": "open",
+                "place": "*", "shift": "open", "strength": "gun", "save": "fist"}[k]
+        tgt = (cur is not None) if want == "*" else cur == want
+        if k in ("prev", "next", "site", "sound", "settings"):
+            return f"{int(cur == 'fist') + 2 * self.fist_ok}{int(tgt) + 2 * self.s1}"
+        if k == "place":
+            return f"{int(tgt)}"          # 置き場所は 1 秒続いたら済み（済んだ印はできた直後の画面で出す）
+        return f"{int(tgt) + 2 * self.s1}"
 
     def view(self, t=None):
         n = len(self.STEPS)
         if self.i >= n:
             return {"i": n, "n": n, "icon": "thumb", "title": "おわり", "text": "これで全部です。T キーでいつでも見直せます",
-                    "stage": "操作 OK", "s": 2, "g": 1.0, "g2": -1, "gl": ""}
-        k, icon, title, text = self.STEPS[self.i]
+                    "stage": "② 操作 OK", "s": 2, "g": 1.0, "g2": -1, "gl": "", "hs": "3"}
         just = getattr(self, "ok_at", None) is not None and t is not None and t - self.ok_at < 1.0 and self.i > 0
         if just:
-            stage, st = "前の操作 OK", 2
+            # できた直後の 1 秒は、できたステップを緑とチェックで見せる
+            k, icon, title, text = self.STEPS[self.i - 1]
+            gl = {"shift": "押す|引く", "strength": "右へ|左へ"}.get(k, "")
+            nh = sum(1 for x in icon.split() if x in HAND_ICONS)
+            return {"i": self.i, "n": n, "icon": icon, "title": title, "text": text, "stage": "② 操作 OK", "s": 2,
+                    "g": 1.0, "g2": 1.0 if gl else -1, "gl": gl, "hs": "3" * nh}
+        k, icon, title, text = self.STEPS[self.i]
+        lost = self.lost_t is not None and t is not None and t - self.lost_t >= self.LOST_SHOW and self.seen_t is not None
+        if lost:
+            stage, st = "手を戻してください（続きから）", 3
+        elif self.s1 and k == "place":
+            stage, st = "① 手 OK → そのまま止めて", 1
         elif self.s1:
             stage, st = "① 形 OK → ② 操作して", 1
         else:
             stage, st = ("① 手を出して" if k == "place" else "① 形を作って"), 0
         gl = {"shift": "押す|引く", "strength": "右へ|左へ"}.get(k, "")
         return {"i": self.i + 1, "n": n, "icon": icon, "title": title, "text": text, "stage": stage, "s": st,
-                "g": round(float(self.prog), 2), "g2": round(float(self.g2 or 0.0), 2) if gl else -1, "gl": gl}
+                "g": round(float(self.prog), 2), "g2": round(float(self.g2 or 0.0), 2) if gl else -1, "gl": gl,
+                "hs": self._hands(k)}
+
+
+HAND_ICONS = ("fist", "open", "point_up", "point_down", "peace", "thumb", "L")
 
 
 def tutorial_flag_path():
@@ -866,6 +950,8 @@ class HandNav:
         self.stats = {"ir_frames": 0, "infer_ms": 0.0, "shape": None, "mode": None, "side": None}
         # 最初の練習: 初回（hand_tutorial_done が無い）か、cfg の tutorial が true の時
         self.tut = None
+        self.on_duck = None        # 声の間だけ動画の音を下げる（depthcast が入れる）
+        self.voice = None          # 練習の声（tutvoice.Narrator、練習を始める時に作る）
         self.want_tut = bool(self.cfg.get("tutorial")) or (self.cfg.get("tutorial_auto") and not os.path.exists(tutorial_flag_path()))
 
     def tutorial_toggle(self):
@@ -874,6 +960,51 @@ class HandNav:
             self._tut_finish("飛ばしました")
         else:
             self.want_tut = True
+
+    def _loss_log(self, t, h, tracker, g):
+        """見失いの記録（画像は残さない）: 0.2 秒以上見失った時だけ、消える前の手の形・幅・位置・角度と、戻るまでの秒を 1 行。
+        どんな手の時に見失うか（押し引きで近づきすぎ・L 字の角度・端に出た など）を後から分けるため"""
+        here = h is not None
+        if here:
+            if getattr(self, "_gone_t", None) is not None and t - self._gone_t >= 0.2 and self._last_h:
+                lh = self._last_h
+                where = "練習 %d" % (self.tut.i + 1) if self.tut is not None else ("設定中" if g.mode == "settings" else (g.mode or "-"))
+                self.log(f"[hand] 見失い {t - self._gone_t:.2f}秒（{where}）: 形 {lh['shape']} 幅 {lh['size']:.0f}px "
+                         f"位置 ({lh['palm'][0]:.0f},{lh['palm'][1]:.0f}) 角度 {lh['angle']:.0f}°")
+            self._gone_t, self._last_h = None, h
+        elif getattr(self, "_last_h", None) is not None and getattr(self, "_gone_t", None) is None:
+            self._gone_t = t
+
+    def voice_toggle(self):
+        """V キー: 練習の声のあり・なし（動画の音とは別）"""
+        v = self._narrator()
+        on = v.toggle() if v else False
+        self.log(f"[hand] 練習の声: {'あり' if on else 'なし'}")
+        return on
+
+    def _narrator(self):
+        if self.voice is None:
+            try:
+                import tutvoice
+                self.voice = tutvoice.Narrator(on_duck=lambda on: self.on_duck and self.on_duck(on), log=self.log)
+                if not self.voice.available:
+                    self.log("[hand] 練習の声のファイル（models/voice）が無いので、声なしで練習します")
+            except Exception as e:
+                self.log(f"[hand] 練習の声を使えません: {e}")
+                self.voice = False
+        return self.voice or None
+
+    def _tut_cues(self, tut, t):
+        """練習の合図を声へ。手が LOST_SHOW 秒見えなければ 1 回だけ「手を戻して」"""
+        v = self._narrator()
+        cues, tut.cues = tut.cues, []
+        lost = tut.lost_t is not None and tut.seen_t is not None and t - tut.lost_t >= tut.LOST_SHOW
+        if lost and not getattr(tut, "lost_said", False):
+            cues.append("lost")
+        tut.lost_said = lost
+        if v:
+            for c in cues:
+                v.cue(c)
 
     def _tut_finish(self, why):
         self.tut = None
@@ -939,6 +1070,7 @@ class HandNav:
                     continue
                 t = time.perf_counter() - t0
                 h = tracker(a, t)
+                self._loss_log(t, h, tracker, g)
                 if self.want_tut and self.tut is None:
                     self.tut = Tutorial(self.cfg)
                     g = Gestures(self.cfg)          # 練習のあとは新しく始める
@@ -950,6 +1082,7 @@ class HandNav:
                                       shape=tut.g.shape, mode="練習", side=h and h["side"])
                     if tut.i != i0:
                         self.log(f"[hand] 練習 {i0 + 1} → {tut.i + 1} / {len(tut.STEPS)}")
+                    self._tut_cues(tut, t)
                     if done:
                         self._tut_finish("全部できた")
                     if t - last_status >= 0.1:

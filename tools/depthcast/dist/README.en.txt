@@ -32,6 +32,7 @@ Controls (in the SRDDepth window)
 Hand control (ELF-MN1 camera, off by default)
   Start with "SRDDepth (手の操作).cmd" (or add -depth-hand to SRDDepth.exe) to control it with your hand.
   The first time, a short tutorial appears (T shows or skips it at any time).
+  The tutorial is also read aloud (V turns the voice on/off; separate from the video sound, M).
   Hold your hand 20-50 cm from the screen. Every gesture starts with a quick fist, then the shape within 1 s:
     fist -> index finger up: previous video     fist -> index finger down: next video
     fist -> peace sign moved left/right (palm toward you): switch site
@@ -51,4 +52,5 @@ Logs: %USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Depth\ (Player.log, depthc
 Respect the rights of the videos you record or share.
 
 License: Apache License 2.0 (LICENSE). Third-party software: THIRD_PARTY_LICENSES.txt.
+Tutorial voice: VOICEVOX:冥鳴ひまり (Meimei Himari)
 Source: https://github.com/Nihon-Gorilla/srd-viewer

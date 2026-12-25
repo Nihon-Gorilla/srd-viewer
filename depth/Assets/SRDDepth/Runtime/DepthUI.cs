@@ -59,6 +59,10 @@ namespace SRDDepth
         string _tutIconSpec;
         readonly List<Material> _iconMats = new List<Material>();
         readonly List<TextMesh> _iconTexts = new List<TextMesh>();
+        // 練習の板の手の絵ごとの部品（色を変える）と、済んだ印（緑の丸にチェック）
+        readonly List<List<(Material m, bool shade)>> _handParts = new List<List<(Material m, bool shade)>>();
+        readonly List<List<Material>> _handBadges = new List<List<Material>>();
+        List<(Material m, bool shade)> _curHand;
         // 状態の板は既定で出さない（-depth-hand-board か H キーで出す）。出さない時も、設定モードの中だけ今変えている値を 1 行出す
         bool _board;
         readonly List<Material> _dots = new List<Material>();
@@ -291,7 +295,7 @@ namespace SRDDepth
         {
             _tutIconSpec = spec;
             for (var i = _tutIcon.childCount - 1; i >= 0; i--) Destroy(_tutIcon.GetChild(i).gameObject);
-            _iconMats.Clear(); _iconTexts.Clear();
+            _iconMats.Clear(); _iconTexts.Clear(); _handParts.Clear(); _handBadges.Clear();
             var toks = (spec ?? "").Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
             const float handW = 13f, gap = 1.6f;
             var widths = new List<float>();
@@ -326,6 +330,7 @@ namespace SRDDepth
             mr.sharedMaterial = NewMat(c, null, order);
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             _iconMats.Add(mr.sharedMaterial);
+            _curHand?.Add((mr.sharedMaterial, c.r < 0.8f));
         }
 
         /// <summary>手の図。指は人差し指（左）から小指（右）。親指は左側</summary>
@@ -335,6 +340,26 @@ namespace SRDDepth
             hand.SetParent(_tutIcon, false);
             hand.localPosition = new Vector3(at.x * mm, at.y * mm, 0);
             hand.localScale = Vector3.one * 1.35f;   // 図は高さ約 9mm で作ってあるので、板の上では約 12mm に
+            _curHand = new List<(Material m, bool shade)>();
+            _handParts.Add(_curHand);
+            try { DrawHandParts(hand, kind); }
+            finally { _curHand = null; }
+            // 済んだ印: 手の右下に緑の丸とチェック（色だけに頼らない。右上だと上の行の字に重なった）。回した手（👇）でも同じ所に来るよう、手とは別に置く
+            var badge = new GameObject("done").transform;
+            badge.SetParent(_tutIcon, false);
+            badge.localPosition = new Vector3((at.x + 5.4f) * mm, (at.y - 4.4f) * mm, -0.0006f);
+            var bm = new List<Material>();
+            var n0 = _iconMats.Count;
+            Part(badge, 4.2f, 4.2f, 0, 0, 0, new Color(0.2f, 0.75f, 0.4f), 5, 2.1f);
+            Part(badge, 0.75f, 1.5f, -0.75f, -0.25f, 45, Color.white, 6, 0.35f);
+            Part(badge, 0.75f, 2.7f, 0.45f, 0.2f, -38, Color.white, 6, 0.35f);
+            for (var k = n0; k < _iconMats.Count; k++) bm.Add(_iconMats[k]);
+            _iconMats.RemoveRange(n0, _iconMats.Count - n0);   // 印の透明度は自分で決める
+            _handBadges.Add(bm);
+        }
+
+        void DrawHandParts(Transform hand, string kind)
+        {
             var white = new Color(0.96f, 0.96f, 0.96f);
             var shade = new Color(0.62f, 0.64f, 0.68f);   // 手のひらの上に重なる親指（白の上で見えるように灰色）
             if (kind == "thumb")
@@ -367,6 +392,24 @@ namespace SRDDepth
             else if (kind == "L") Part(hand, 1.05f, 3.4f, -3.4f, palmTop - 1.3f, 90, white, 2);
             else Part(hand, 3.6f, 1.05f, -0.5f, palmTop - 1.6f, 0, shade, 3);          // 握った親指（手のひらの前）
             if (kind == "point_down") hand.localRotation = Quaternion.Euler(0, 0, 180);   // 手首の位置のまわりではなく、図の中心のまわりで回す
+        }
+
+        /// <summary>手の絵の色と済んだ印。hs は手ごとに 1 文字: 1 = いま認識している（緑）、2 = 済んだ（印）、3 = 両方、0 = どちらでもない</summary>
+        void ApplyHandStates(string hs, float ta)
+        {
+            var white = new Color(0.96f, 0.96f, 0.96f); var shade = new Color(0.62f, 0.64f, 0.68f);
+            var on = new Color(0.45f, 0.95f, 0.6f); var onShade = new Color(0.2f, 0.58f, 0.34f);
+            for (var i = 0; i < _handParts.Count; i++)
+            {
+                var v = hs != null && i < hs.Length ? hs[i] - '0' : 0;
+                var now = (v & 1) != 0; var done = (v & 2) != 0;
+                foreach (var (m, sh) in _handParts[i])
+                {
+                    var c = now ? (sh ? onShade : on) : (sh ? shade : white);
+                    c.a = ta; m.color = c;
+                }
+                foreach (var m in _handBadges[i]) { var c = m.color; c.a = done ? ta : 0; m.color = c; }
+            }
         }
 
         /// <summary>ゲージ（中心 cx、幅 full）を v（0〜1）だけ左から満たす</summary>
@@ -548,12 +591,12 @@ namespace SRDDepth
             var dual = false;
             if (tut != null)
             {
-                _tutStep.text = $"手の操作の練習 {tut.i} / {tut.n}　（T キーで飛ばす）";
+                _tutStep.text = $"手の操作の練習 {tut.i} / {tut.n}　（T 飛ばす・V 声）";
                 if (tut.icon != _tutIconSpec) BuildIcon(tut.icon);
                 _tutTitle.text = tut.title ?? "";
                 _tutText.text = Wrap(tut.text ?? "", 16);
                 _tutStage.text = tut.stage ?? "";
-                _tutStage.color = tut.s >= 2 ? new Color(0.35f, 0.95f, 0.55f, ta) : tut.s == 1 ? new Color(1f, 0.85f, 0.3f, ta) : new Color(1, 1, 1, 0.7f * ta);
+                _tutStage.color = tut.s == 3 ? new Color(1f, 0.6f, 0.35f, ta) : tut.s == 2 ? new Color(0.35f, 0.95f, 0.55f, ta) : tut.s == 1 ? new Color(1f, 0.85f, 0.3f, ta) : new Color(1, 1, 1, 0.7f * ta);
                 dual = tut.g2 >= 0 && !string.IsNullOrEmpty(tut.gl);
                 var green = new Color(0.3f, 0.9f, 0.5f, ta); var acc = new Color(Accent.r, Accent.g, Accent.b, ta);
                 if (dual)
@@ -582,6 +625,7 @@ namespace SRDDepth
             foreach (var tm in new[] { _tutLabelL, _tutLabelR }) tm.color = new Color(1, 1, 1, 0.85f * two);
             if (tut == null) _tutStage.color = new Color(1, 1, 1, 0);
             foreach (var m in _iconMats) { var c = m.color; c.a = ta; m.color = c; }
+            ApplyHandStates(tut?.hs, ta);
             foreach (var tm in _iconTexts) tm.color = new Color(1, 1, 1, 0.95f * ta);
             foreach (var m in _textMats) if (m.mainTexture != _font.material.mainTexture) m.mainTexture = _font.material.mainTexture;
         }
