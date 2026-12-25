@@ -132,7 +132,7 @@ namespace SRDDepth
             // 手の認識の状態の板（画面の上。手の操作を使っている間だけ出る）: 今の形・止めるゲージ・モード・値・直近の操作・操作一覧
             var top = SlantH / 2;
             var sb = new Rect(-32 * mm, top - 3 * mm - 34 * mm, 64 * mm, 34 * mm);
-            _statusBg = Shape("StatusBg", RoundRect(sb.size, 3 * mm), sb.center, new Color(0.05f, 0.05f, 0.06f, 0.72f), 0);
+            _statusBg = Shape("StatusBg", RoundRect(sb.size, 3 * mm), sb.center, new Color(0.03f, 0.03f, 0.04f, 0.9f), 0);
             _gaugeW = sb.width - 6 * mm;
             _gaugeTrack = Shape("GaugeTrack", RoundRect(new Vector2(_gaugeW, 1.2f * mm), 0.6f * mm), new Vector2(0, sb.yMax - 3 * mm), new Color(1, 1, 1, 0.15f), 1);
             _gaugeFill = Shape("GaugeFill", RoundRect(new Vector2(_gaugeW, 1.2f * mm), 0.6f * mm), new Vector2(0, sb.yMax - 3 * mm), Accent, 2);
@@ -415,7 +415,7 @@ namespace SRDDepth
             var sv = !_never && Time.unscaledTime - surface.StatusAt < 1f;
             _statusAlpha = Mathf.MoveTowards(_statusAlpha, sv ? 1 : 0, Time.unscaledDeltaTime * 4f);
             var sa = Mathf.SmoothStep(0, 1, _statusAlpha);
-            _statusBg.color = new Color(0.05f, 0.05f, 0.06f, 0.72f * sa);
+            _statusBg.color = new Color(0.03f, 0.03f, 0.04f, 0.9f * sa);
             _gaugeTrack.color = new Color(1, 1, 1, 0.15f * sa);
             var gv = Mathf.Clamp01(surface.StatusGauge);
             _gaugeFill.color = gv >= 1 ? new Color(0.3f, 0.9f, 0.5f, sa) : new Color(Accent.r, Accent.g, Accent.b, sa);
@@ -447,7 +447,7 @@ namespace SRDDepth
             _tutTrack.color = new Color(1, 1, 1, 0.15f * ta);
             foreach (var tm in new[] { _tutStep, _tutIcon, _tutTitle, _tutText }) tm.color = new Color(1, 1, 1, 0.95f * ta);
             if (tut != null) sa = 0;   // 練習中は状態の板を出さない
-            _statusBg.color = new Color(0.05f, 0.05f, 0.06f, 0.72f * sa);
+            _statusBg.color = new Color(0.03f, 0.03f, 0.04f, 0.9f * sa);
             _gaugeTrack.color = new Color(1, 1, 1, 0.15f * sa);
             _gaugeFill.color = new Color(_gaugeFill.color.r, _gaugeFill.color.g, _gaugeFill.color.b, sa);
             _status.text = surface.StatusText;

@@ -638,7 +638,8 @@ class Gestures:
         ja = {"next": "次", "prev": "前", "site +1": "サイト→", "site -1": "←サイト", "sound toggle": "音"}
         lines.append("直近: " + (" ".join(ja.get(e, e) for e in events[-4:]) or "-"))
         lines += ["", "どれも先にグー → 1 秒以内に形（グー 1 回で 1 回）",
-                  "☝=前  ☟=次  ピース左右=サイト  親指を立てる=音  パー3秒=設定",
+                  "☝=前  ☟=次  ピース左右=サイト",
+                  "親指を立てる=音  パー3秒=設定",
                   "設定中: パー押し引き=位置 L字回す=3D グー2秒=保存"]
         return {"g": round(float(g), 2), "t": "\n".join(lines)}
 
