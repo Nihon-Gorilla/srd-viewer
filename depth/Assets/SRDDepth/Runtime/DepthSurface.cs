@@ -188,6 +188,7 @@ namespace SRDDepth
             if (Input.GetKeyDown(KeyCode.PageDown) || Input.GetKeyDown(KeyCode.N)) Send("next");
             if (Input.GetKeyDown(KeyCode.PageUp) || Input.GetKeyDown(KeyCode.B)) Send("prev");
             if (Input.GetKeyDown(KeyCode.Space)) Send("toggle");
+            if (Input.GetKeyDown(KeyCode.T)) Send("tutorial");   // 手の操作の練習を始める / 飛ばす
             if (Input.GetKeyDown(KeyCode.M)) Sound = !Sound;
             if (Input.GetKeyDown(KeyCode.UpArrow)) Stronger(true);
             if (Input.GetKeyDown(KeyCode.DownArrow)) Stronger(false);
@@ -212,7 +213,10 @@ namespace SRDDepth
         public string StatusText { get; private set; } = "";
         public float StatusGauge { get; private set; }
         public float StatusAt { get; private set; } = -100f;
-        [Serializable] class HandStatus { public float g; public string t; }
+        [Serializable] public class HandTut { public int i, n; public string icon, title, text; public float g; }
+        [Serializable] class HandStatus { public float g; public string t; public HandTut tut; }
+        /// <summary>手の操作の練習（handnav が status の tut で送る。n == 0 なら練習していない）</summary>
+        public HandTut Tutorial { get; private set; }
 
         void StartHandListener()
         {
@@ -275,7 +279,11 @@ namespace SRDDepth
                     }
                     case "hud": Hud(arg, 1.0f); break;
                     case "status":
-                        try { var st = JsonUtility.FromJson<HandStatus>(arg); StatusText = st.t ?? ""; StatusGauge = st.g; StatusAt = Time.unscaledTime; }
+                        try
+                        {
+                            var st = JsonUtility.FromJson<HandStatus>(arg); StatusText = st.t ?? ""; StatusGauge = st.g; StatusAt = Time.unscaledTime;
+                            Tutorial = st.tut != null && st.tut.n > 0 ? st.tut : null;
+                        }
                         catch { }
                         break;
                 }

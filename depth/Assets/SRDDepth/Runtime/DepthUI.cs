@@ -50,7 +50,12 @@ namespace SRDDepth
         TextMesh _strength, _hud, _status;
         Material _statusBg, _gaugeTrack, _gaugeFill;
         Transform _gaugeFillT;
-        float _gaugeW, _statusAlpha;
+        float _gaugeW, _statusAlpha, _tutAlpha;
+        // 手の操作の練習の板（画面の真ん中）: 絵（記号）・題・説明・できたかのゲージ・何番目か
+        TextMesh _tutIcon, _tutTitle, _tutText, _tutStep;
+        Material _tutBg, _tutTrack, _tutFill;
+        Transform _tutFillT;
+        float _tutGaugeW;
         readonly List<Material> _dots = new List<Material>();
         float _shownUntil;
         Vector2Int _lastCursor;
@@ -63,7 +68,7 @@ namespace SRDDepth
         {
             _always = DepthBoot.Has("-depth-ui");
             _never = DepthBoot.Has("-depth-noui");  // 撮影用
-            _font = Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic UI Semibold", "Yu Gothic UI", "Meiryo UI", "Segoe UI", "Arial" }, 64);
+            _font = Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic UI Semibold", "Yu Gothic UI", "Meiryo UI", "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol", "Arial" }, 64);
             transform.localPosition = new Vector3(0, 0, -0.002f);
             transform.localRotation = Quaternion.identity;
 
@@ -135,6 +140,19 @@ namespace SRDDepth
             _status = Text("", new Vector2(sb.x + 3 * mm, sb.yMax - 5 * mm), 1.7f);
             _status.anchor = TextAnchor.UpperLeft;
             _status.alignment = TextAlignment.Left;
+
+            var tb = new Rect(-31 * mm, -24 * mm, 62 * mm, 48 * mm);
+            _tutBg = Shape("TutBg", RoundRect(tb.size, 4 * mm), tb.center, new Color(0.04f, 0.04f, 0.05f, 0.9f), 1);
+            _tutStep = Text("", new Vector2(0, tb.yMax - 4 * mm), 1.8f);
+            _tutIcon = Text("", new Vector2(0, tb.yMax - 15 * mm), 9f);
+            _tutTitle = Text("", new Vector2(0, tb.y + 20 * mm), 3.2f);
+            _tutText = Text("", new Vector2(0, tb.y + 12 * mm), 1.8f);
+            _tutGaugeW = tb.width - 10 * mm;
+            _tutTrack = Shape("TutTrack", RoundRect(new Vector2(_tutGaugeW, 1.6f * mm), 0.8f * mm), new Vector2(0, tb.y + 5 * mm), new Color(1, 1, 1, 0.15f), 2);
+            _tutFill = Shape("TutFill", RoundRect(new Vector2(_tutGaugeW, 1.6f * mm), 0.8f * mm), new Vector2(0, tb.y + 5 * mm), Accent, 3);
+            _tutFillT = transform.Find("TutFill");
+            foreach (var tm in new[] { _tutStep, _tutIcon, _tutTitle, _tutText })
+                tm.transform.localPosition += new Vector3(0, 0, -0.0008f);   // 板より手前
 
             _shownUntil = Time.unscaledTime + 6f;
             Font.textureRebuilt += OnFontRebuilt;
@@ -386,6 +404,32 @@ namespace SRDDepth
                 _gaugeFillT.localScale = new Vector3(Mathf.Max(0.001f, gv), 1, 1);
                 var p = _gaugeFillT.localPosition; p.x = -_gaugeW / 2 * (1 - gv); _gaugeFillT.localPosition = p;
             }
+            // 練習の板（練習中は状態の板の代わり）
+            var tut = Time.unscaledTime - surface.StatusAt < 1f ? surface.Tutorial : null;
+            _tutAlpha = Mathf.MoveTowards(_tutAlpha, tut != null && !_never ? 1 : 0, Time.unscaledDeltaTime * 4f);
+            var ta = Mathf.SmoothStep(0, 1, _tutAlpha);
+            if (tut != null)
+            {
+                _tutStep.text = $"手の操作の練習 {tut.i} / {tut.n}　（T キーで飛ばす）";
+                _tutIcon.text = tut.icon ?? "";
+                _tutTitle.text = tut.title ?? "";
+                _tutText.text = tut.text ?? "";
+                var tg = Mathf.Clamp01(tut.g);
+                if (_tutFillT != null)
+                {
+                    _tutFillT.localScale = new Vector3(Mathf.Max(0.001f, tg), 1, 1);
+                    var tp = _tutFillT.localPosition; tp.x = -_tutGaugeW / 2 * (1 - tg); _tutFillT.localPosition = tp;
+                }
+                _tutFill.color = tg >= 1 ? new Color(0.3f, 0.9f, 0.5f, ta) : new Color(Accent.r, Accent.g, Accent.b, ta);
+            }
+            else _tutFill.color = new Color(Accent.r, Accent.g, Accent.b, ta);
+            _tutBg.color = new Color(0.04f, 0.04f, 0.05f, 0.9f * ta);
+            _tutTrack.color = new Color(1, 1, 1, 0.15f * ta);
+            foreach (var tm in new[] { _tutStep, _tutIcon, _tutTitle, _tutText }) tm.color = new Color(1, 1, 1, 0.95f * ta);
+            if (tut != null) sa = 0;   // 練習中は状態の板を出さない
+            _statusBg.color = new Color(0.05f, 0.05f, 0.06f, 0.72f * sa);
+            _gaugeTrack.color = new Color(1, 1, 1, 0.15f * sa);
+            _gaugeFill.color = new Color(_gaugeFill.color.r, _gaugeFill.color.g, _gaugeFill.color.b, sa);
             _status.text = surface.StatusText;
             _status.color = new Color(1, 1, 1, 0.92f * sa);
             foreach (var m in _textMats) if (m.mainTexture != _font.material.mainTexture) m.mainTexture = _font.material.mainTexture;

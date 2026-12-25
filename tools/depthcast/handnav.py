@@ -62,6 +62,7 @@ DEFAULTS = {
     "still_move": 0.25,       # 止めているとみなす動き（手のひらの幅）
     # モードに入るまで止める時間
     "hold_point": 0.25, "hold_peace": 0.2, "hold_rock": 0.5, "hold_thumb": 0.6, "hold_open": 0.3, "hold_gun": 0.3,
+    "tutorial_auto": False,   # 初回に手の操作の練習を自動で出す（練習の板が出る SRDDepth に入れ替えたら True に）
     "gate_fist_s": 0.2,       # グー経由: 操作の前にグーをこれだけ止める
     "gate_window_s": 1.0,     # グーを開いてから、目的の形になるまでの猶予
     "hold_settings": 3.0,     # パーをこれだけ止めたら設定モード（2026-12-25: L 字 1 秒は誤って入るのでやめた）
@@ -668,6 +669,79 @@ class Gestures:
             self.hist.popleft()
 
 
+
+TUTORIAL_FLAG = "hand_tutorial_done"
+
+
+class Tutorial:
+    """最初の練習。1 操作ずつ形を見せ、実際にできたら次へ。練習中の操作は SRDDepth へ送らない（status だけ送る）。
+    終わるか飛ばすと %LOCALAPPDATA%\\SRDDepth\\hand_tutorial_done を作り、次からは出ない。"""
+    STEPS = [
+        ("place", "✋", "手の置き場所", "画面から 20〜50cm、画面の中ほどに手を出す（手首まで写るように）"),
+        ("prev", "✊ → ☝", "前の動画", "グーを少し止めて、人差し指を上に向けて止める"),
+        ("next", "✊ → 👇", "次の動画", "グーを少し止めて、人差し指を下に向けて止める"),
+        ("site", "✊ → ✌ ↔", "サイトの切り替え", "グーを少し止めて、ピースを左か右へ動かす"),
+        ("sound", "✊ → 👍", "音のあり・なし", "グーを少し止めて、親指を立てて止める"),
+        ("settings", "✊ → ✋", "設定モードに入る", "グーを少し止めて、パーを 3 秒動かさずに止める"),
+        ("shift", "✋ ↕", "位置（設定の中）", "パーのまま、画面へ押す / 手前へ引く"),
+        ("strength", "L ↻", "3D の強さ（設定の中）", "L 字にして、手首を右か左へ回す"),
+        ("save", "✊ 2秒", "保存して出る", "グーを 2 秒止める（手を下ろすとやめて元に戻る）"),
+    ]
+
+    def __init__(self, cfg):
+        self.g = Gestures(cfg)     # 練習用（コマンドは捨てる）
+        self.i, self.prog, self.t_ok, self.done_at = 0, 0.0, None, None
+        self.ev = []
+
+    def step(self, t, h):
+        """1 コマ進める。終わったら True"""
+        cmds = self.g.step(t, h)
+        key = self.STEPS[self.i][0] if self.i < len(self.STEPS) else None
+        ok = False
+        if key == "place":
+            good = h is not None and h["size"] >= self.g.c["min_size"] and 0.15 < h["palm"][1] / 480.0 < 0.85
+            self.prog = max(0.0, min(1.0, self.prog + (1 / 30 if good else -1 / 15)))   # 1 秒続けば OK
+            ok = self.prog >= 1.0
+        elif key in ("prev", "next"):
+            ok = key in cmds
+        elif key == "site":
+            ok = any(c.startswith("site") for c in cmds)
+        elif key == "sound":
+            ok = "sound toggle" in cmds
+        elif key == "settings":
+            ok = "adjust begin" in cmds
+        elif key in ("shift", "strength", "save"):
+            if self.g.mode != "settings" and not any(c.startswith("hud 決定") for c in cmds):
+                self.i, self.prog = 5, 0.0          # 設定から出てしまった → 入るところからやり直し
+                return False
+            a = self.g.adj or {}
+            if key == "shift":
+                ok = abs(a.get("shift", 0.0)) >= 0.3
+            elif key == "strength":
+                ok = abs(math.log(max(a.get("strength", 1.0), 1e-3))) >= math.log(1.3)
+            else:
+                ok = any(c.startswith("hud 決定") for c in cmds)
+        if key != "place":
+            self.prog = self.g.status(t, h, [])["g"] if not ok else 1.0
+        if ok:
+            self.i += 1
+            self.prog = 0.0
+            if self.i >= len(self.STEPS):
+                self.done_at = t
+        return self.done_at is not None and t - self.done_at > 2.5
+
+    def view(self):
+        n = len(self.STEPS)
+        if self.i >= n:
+            return {"i": n, "n": n, "icon": "👍", "title": "おわり", "text": "これで全部です。操作バーの「練習」でいつでも見直せます", "g": 1.0}
+        k, icon, title, text = self.STEPS[self.i]
+        return {"i": self.i + 1, "n": n, "icon": icon, "title": title, "text": text, "g": round(float(self.prog), 2)}
+
+
+def tutorial_flag_path():
+    return os.path.join(os.environ.get("LOCALAPPDATA", "."), "SRDDepth", TUTORIAL_FLAG)
+
+
 class HandNav:
     """カメラを読み、コマンドを on_cmd("next") などで知らせるスレッド。カメラが無い間は待つ。"""
     def __init__(self, on_cmd, cfg=None, model=None, log=print):
@@ -675,6 +749,27 @@ class HandNav:
         self.model = model or find_hand_model()
         self.stop_flag = False
         self.stats = {"ir_frames": 0, "infer_ms": 0.0, "shape": None, "mode": None, "side": None}
+        # 最初の練習: 初回（hand_tutorial_done が無い）か、cfg の tutorial が true の時
+        self.tut = None
+        # tutorial_auto: 初回に自動で出す。練習の板が出る SRDDepth に入れ替えるまでは切っておく（古い SRDDepth では板が出ず、手が効かないように見える）
+        self.want_tut = bool(self.cfg.get("tutorial")) or (self.cfg.get("tutorial_auto") and not os.path.exists(tutorial_flag_path()))
+
+    def tutorial_toggle(self):
+        """操作バーの「練習」: 練習中なら飛ばす（次から出ない）、そうでなければ始める"""
+        if self.tut is not None:
+            self._tut_finish("飛ばしました")
+        else:
+            self.want_tut = True
+
+    def _tut_finish(self, why):
+        self.tut = None
+        self.want_tut = False
+        try:
+            os.makedirs(os.path.dirname(tutorial_flag_path()), exist_ok=True)
+            open(tutorial_flag_path(), "w").write(time.strftime("%Y-%m-%d %H:%M:%S"))
+        except Exception:
+            pass
+        self.log(f"[hand] 練習を終えました（{why}）")
 
     def start(self):
         if not self.model:
@@ -730,6 +825,22 @@ class HandNav:
                     continue
                 t = time.perf_counter() - t0
                 h = tracker(a, t)
+                if self.want_tut and self.tut is None:
+                    self.tut = Tutorial(self.cfg)
+                    g = Gestures(self.cfg)          # 練習のあとは新しく始める
+                if self.tut is not None:
+                    tut = self.tut
+                    if tut.step(t, h):
+                        self._tut_finish("全部できた")
+                    if t - last_status >= 0.1:
+                        last_status = t
+                        try:
+                            st = tut.g.status(t, h, [])
+                            st["tut"] = tut.view()
+                            self.on_cmd("status " + json.dumps(st, ensure_ascii=False))
+                        except Exception:
+                            pass
+                    continue
                 cmds = g.step(t, h)
                 self.stats.update(ir_frames=self.stats["ir_frames"] + 1, infer_ms=tracker.infer_ms,
                                   shape=g.shape, mode=g.mode, side=h and h["side"])

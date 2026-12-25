@@ -7,6 +7,7 @@ param(
     [string]$Url = "https://www.tiktok.com/",
     [switch]$Preview,
     [switch]$Hand,
+    [switch]$HandTutorial,   # 手の操作の練習から始める（練習は初回だけ自動で出る。SRDDepth の T キーでも出せる）
     [string]$Python = "$PSScriptRoot\..\..\..\venvs\depth\Scripts\python.exe",
     [string]$Exe = "$PSScriptRoot\..\..\depth\Builds\SRDDepth\SRDDepth.exe"
 )
@@ -32,8 +33,9 @@ function Get-DepthcastProcs {
 $dc = @(Get-DepthcastProcs)
 $dcIds = $dc | ForEach-Object ProcessId
 $roots = @($dc | Where-Object { $dcIds -notcontains $_.ParentProcessId })
+if ($HandTutorial) { $Hand = $true }
 $wantHand = [bool]$Hand
-$ok = $roots.Count -eq 1 -and ((-not $wantHand) -or ($dc | Where-Object { $_.CommandLine -like '*--hand*' }))
+$ok = $roots.Count -eq 1 -and ((-not $wantHand) -or ($dc | Where-Object { $_.CommandLine -like '*--hand*' })) -and -not $HandTutorial
 if ($roots.Count -gt 1) { Write-Host "depthcast が $($roots.Count) 組動いていたので止めて 1 組にします" }
 elseif ($roots.Count -eq 1 -and -not $ok) { Write-Host 'depthcast が手なしで動いていたので、手ありで起動し直します' }
 if (-not $ok -and $dc) {
@@ -44,6 +46,7 @@ if (-not $ok) {
     $env:PYTHONIOENCODING = 'utf-8'
     $dcArgs = @("`"$PSScriptRoot\depthcast.py`"", '--url', $Url)
     if ($Hand) { $dcArgs += '--hand' }
+    if ($HandTutorial) { $dcArgs += '--hand-tutorial' }
     Start-Process $Python -ArgumentList $dcArgs -WindowStyle Minimized `
         -RedirectStandardOutput "$log\depthcast.log" -RedirectStandardError "$log\depthcast.err.log"
     Write-Host ('depthcast を起動' + $(if ($Hand) { '（手あり）' } else { '' }))
