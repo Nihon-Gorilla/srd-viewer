@@ -785,11 +785,15 @@ class Tutorial:
     HOLD = 0.3
 
     LOST_SHOW = 0.3           # これだけ手が見えなければ「手を戻して」と出す
+    ARM_S = 0.5               # 使える大きさの手をこれだけ続けて見てから見失った時だけ「手を戻して」（遠くの小さな手・一瞬の誤検出では出さない）
+    LOST_VOICE_GAP = 8.0      # 「手が見えません」の声は、これだけ空けてからでないと続けて鳴らさない
 
     def __init__(self, cfg):
         self.g = Gestures(cfg)     # 練習用（コマンドは捨てる）
         self.i, self.prog, self.done_at = 0, 0.0, None
-        self.seen_t, self.lost_t = None, None   # 最後に手が見えた時刻 / 見えなくなった時刻
+        self.seen_t, self.lost_t = None, None   # 最後に手が見えた時刻 / 見えなくなった時刻（手を ARM_S 続けて見た後だけ）
+        self.here_since, self.here_now = None, False
+        self.lost_voice_t = -1e9
         self.cues = ["step1"]                 # 声・音の合図（HandNav が取り出して鳴らす）
         self._new_step()
 
@@ -824,10 +828,17 @@ class Tutorial:
         key = self.STEPS[self.i][0] if self.i < len(self.STEPS) else None
         ok = False
         here = h is not None and h["size"] >= g.c["min_size"]
+        self.here_now = here
         if here:
-            self.seen_t, self.lost_t = t, None
-        elif self.lost_t is None:
-            self.lost_t = t
+            if self.here_since is None:
+                self.here_since = t
+            if t - self.here_since >= self.ARM_S:
+                self.seen_t = t
+            self.lost_t = None
+        else:
+            if self.lost_t is None and self.here_since is not None and self.seen_t is not None and self.seen_t >= self.here_since:
+                self.lost_t = t          # 続けて見ていた手を見失った
+            self.here_since = None
         s1_was = self.s1
         if key == "place":
             self.s1 = self.s1 or h is not None
@@ -894,8 +905,7 @@ class Tutorial:
     def _hands(self, k):
         """icon の手ごとの状態（数字の列）: 1 = いま認識している（色を変える）、2 = 済んだ（チェック）、3 = 両方、0 = どちらでもない"""
         g = self.g
-        here = self.lost_t is None and self.seen_t is not None
-        cur = g.shape if here else None
+        cur = g.shape if self.here_now else None
         want = {"prev": "point", "next": "point", "site": "peace", "sound": "thumb", "settings": "open",
                 "place": "*", "shift": "open", "strength": "gun", "save": "fist"}[k]
         tgt = (cur is not None) if want == "*" else cur == want
@@ -964,7 +974,14 @@ class HandNav:
     def _loss_log(self, t, h, tracker, g):
         """見失いの記録（画像は残さない）: 0.2 秒以上見失った時だけ、消える前の手の形・幅・位置・角度と、戻るまでの秒を 1 行。
         どんな手の時に見失うか（押し引きで近づきすぎ・L 字の角度・端に出た など）を後から分けるため"""
-        here = h is not None
+        # 使える大きさ（min_size 以上）の手を 0.5 秒続けて見た後に見失った時だけ（遠くの小さな手・一瞬の誤検出は記録しない）
+        here = h is not None and h["size"] >= g.c["min_size"]
+        if here and getattr(self, "_use_since", None) is None:
+            self._use_since = t
+        if not here and getattr(self, "_gone_t", None) is None and getattr(self, "_use_since", None) is not None and t - self._use_since < 0.5:
+            self._last_h = None      # 続けて見ていなかったので記録しない
+        if not here:
+            self._use_since = None
         if here:
             if getattr(self, "_gone_t", None) is not None and t - self._gone_t >= 0.2 and self._last_h:
                 lh = self._last_h
@@ -999,8 +1016,9 @@ class HandNav:
         v = self._narrator()
         cues, tut.cues = tut.cues, []
         lost = tut.lost_t is not None and tut.seen_t is not None and t - tut.lost_t >= tut.LOST_SHOW
-        if lost and not getattr(tut, "lost_said", False):
+        if lost and not getattr(tut, "lost_said", False) and t - tut.lost_voice_t >= tut.LOST_VOICE_GAP:
             cues.append("lost")
+            tut.lost_voice_t = t
         tut.lost_said = lost
         if v:
             for c in cues:
