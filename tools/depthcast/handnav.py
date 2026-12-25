@@ -99,9 +99,16 @@ DEFAULTS = {
 
 
 def find_hand_model():
+    """手のモデル。ONNX 版（hand_palm.onnx と hand_lm.onnx、MediaPipe の本体は要らない）があればそのフォルダを、
+    無ければ MediaPipe の hand_landmarker.task を返す。HANDNAV_BACKEND=mediapipe で MediaPipe を選ぶ（比べる時）"""
     here = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
-    for p in (os.path.join(here, "models", "hand_landmarker.task"),
-              os.path.join(here, "..", "..", "depth", "Models", "hand_landmarker.task")):
+    dirs = (os.path.join(here, "models"), os.path.join(here, "..", "..", "depth", "Models"))
+    if os.environ.get("HANDNAV_BACKEND", "onnx") != "mediapipe":
+        for d in dirs:
+            if os.path.exists(os.path.join(d, "hand_palm.onnx")) and os.path.exists(os.path.join(d, "hand_lm.onnx")):
+                return os.path.abspath(d)
+    for d in dirs:
+        p = os.path.join(d, "hand_landmarker.task")
         if os.path.exists(p):
             return os.path.abspath(p)
     return None
@@ -221,18 +228,28 @@ class HandTracker:
 
     def __init__(self, model):
         import cv2
-        _stub_matplotlib()
-        import mediapipe as mp
-        from mediapipe.tasks import python as mpt
-        from mediapipe.tasks.python import vision
-        self.cv2, self.mp = cv2, mp
+        self.cv2, self.mp = cv2, None
+        if os.path.isdir(model):
+            # ONNX 版（handonnx.py）。MediaPipe と同じ形の結果を返すので、ここから先は同じ
+            import handonnx
+            pa, lm = os.path.join(model, "hand_palm.onnx"), os.path.join(model, "hand_lm.onnx")
+            self.video = handonnx.HandLandmarkerOnnx(pa, lm, "video", 0.3, 0.3, 0.3)
+            self.image = handonnx.HandLandmarkerOnnx(pa, lm, "image", 0.15, 0.15, 0.15)
+            self.backend = "onnx"
+        else:
+            _stub_matplotlib()
+            import mediapipe as mp
+            from mediapipe.tasks import python as mpt
+            from mediapipe.tasks.python import vision
+            self.mp = mp
 
-        def make(mode, conf):
-            return vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
-                base_options=mpt.BaseOptions(model_asset_path=model), num_hands=1, running_mode=mode,
-                min_hand_detection_confidence=conf, min_hand_presence_confidence=conf, min_tracking_confidence=conf))
-        self.video = make(vision.RunningMode.VIDEO, 0.3)
-        self.image = make(vision.RunningMode.IMAGE, 0.15)
+            def make(mode, conf):
+                return vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
+                    base_options=mpt.BaseOptions(model_asset_path=model), num_hands=1, running_mode=mode,
+                    min_hand_detection_confidence=conf, min_hand_presence_confidence=conf, min_tracking_confidence=conf))
+            self.video = make(vision.RunningMode.VIDEO, 0.3)
+            self.image = make(vision.RunningMode.IMAGE, 0.15)
+            self.backend = "mediapipe"
         self.lut = (255 * (np.arange(256) / 255.0) ** 0.5).astype(np.uint8)   # ガンマ 0.5（暗い IR を持ち上げる）
         k = int(os.environ.get("HANDNAV_K", "51"))
         self.kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
@@ -262,7 +279,8 @@ class HandTracker:
         return np.clip(th.astype(np.float32) * (255.0 / hi), 0, 255).astype(np.uint8)
 
     def _img(self, g):
-        return self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(np.stack([g] * 3, -1)))
+        rgb = np.ascontiguousarray(np.stack([g] * 3, -1))
+        return rgb if self.mp is None else self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
 
     def _take(self, r, scale=1.0, off=(0, 0), w=None, flip=False):
         if not r.hand_landmarks:
@@ -865,7 +883,7 @@ class HandNav:
 
     def start(self):
         if not self.model:
-            self.log("[hand] 手のモデル（models/hand_landmarker.task）が無いので手の操作は使えません")
+            self.log("[hand] 手のモデル（models/hand_palm.onnx・hand_lm.onnx）が無いので手の操作は使えません")
             return False
         threading.Thread(target=self._run, daemon=True, name="hand").start()
         return True

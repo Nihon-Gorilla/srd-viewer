@@ -4,14 +4,16 @@
 
 前提: depth/Builds/SRDDepth（Unity の書き出し）と depth/Models/da2s_fp16.onnx（export_onnx.py）があること。
 venv depthdist: onnxruntime-directml opencv-python-headless numpy windows-capture pywin32 websocket-client pyinstaller
-  ＋手の操作: mediapipe（と absl-py flatbuffers certifi）。matplotlib・sounddevice は入れない（handnav が無い時は空で代わりにする）
+  手の操作は MediaPipe を入れない（MediaPipe Tasks は使っている間、利用状況の統計を Google に送るため）。
+  hand_landmarker.task の 2 つのモデルを hand_tfl2onnx.py で ONNX にして（depth/Models/hand_palm.onnx, hand_lm.onnx）、
+  handonnx.py が ONNX Runtime で動かす
 （PyTorch は入れない。配布版の深度は ONNX Runtime + DirectML）
 
 中身:
   SRDDepth.exe ほか Unity の書き出し        表示（ELF-MN1）
   depthcast\\depthcast.exe, _internal\\      取り込み・深度（SRDDepth.exe が起動する）
   depthcast\\models\\da2s_fp16.onnx          Depth Anything V2 Small（Apache-2.0）
-  depthcast\\models\\hand_landmarker.task     MediaPipe Hand Landmarker（Apache-2.0）。手の操作は既定で切ってある（-depth-hand）
+  depthcast\\models\\hand_palm.onnx, hand_lm.onnx  MediaPipe Hands のモデルを ONNX にしたもの（Apache-2.0）。手の操作は既定で切ってある（-depth-hand）
   SRDDepth (手の操作).cmd                    手の操作を入れて起動する
   README.txt / README.en.txt / LICENSE / THIRD_PARTY_LICENSES.txt
 """
@@ -30,8 +32,8 @@ out_root = os.path.join(ROOT, "depth", "Builds", "pkg")
 stage = os.path.join(out_root, name)
 unity = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(ROOT, "depth", "Builds", "SRDDepth")
 model = os.path.join(ROOT, "depth", "Models", "da2s_fp16.onnx")
-hand_model = os.path.join(ROOT, "depth", "Models", "hand_landmarker.task")
-for p in (unity, model, hand_model):
+hand_models = [os.path.join(ROOT, "depth", "Models", n) for n in ("hand_palm.onnx", "hand_lm.onnx")]
+for p in [unity, model] + hand_models:
     if not os.path.exists(p):
         sys.exit("見つからない: " + p)
 
@@ -51,15 +53,17 @@ work = os.path.join(out_root, "_pyi")
 subprocess.check_call([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--console", "--name", "depthcast",
                        "--distpath", stage, "--workpath", os.path.join(work, "build"), "--specpath", work,
                        "--paths", HERE, "--hidden-import", "browser", "--hidden-import", "clips", "--hidden-import", "handnav",
-                       "--collect-binaries", "mediapipe", "--collect-data", "mediapipe",
+                       "--hidden-import", "handonnx",
                        "--exclude-module", "torch", "--exclude-module", "transformers", "--exclude-module", "tkinter",
-                       "--exclude-module", "matplotlib", "--exclude-module", "sounddevice", os.path.join(HERE, "depthcast.py")])
+                       "--exclude-module", "matplotlib", "--exclude-module", "sounddevice", "--exclude-module", "mediapipe",
+                       os.path.join(HERE, "depthcast.py")])
 # OpenCV の動画入出力（ffmpeg、約 30MB）は使わない
 for f in glob.glob(os.path.join(stage, "depthcast", "_internal", "cv2", "opencv_videoio_ffmpeg*.dll")):
     os.remove(f)
 os.makedirs(os.path.join(stage, "depthcast", "models"))
 shutil.copy2(model, os.path.join(stage, "depthcast", "models", "da2s_fp16.onnx"))
-shutil.copy2(hand_model, os.path.join(stage, "depthcast", "models", "hand_landmarker.task"))
+for p in hand_models:
+    shutil.copy2(p, os.path.join(stage, "depthcast", "models", os.path.basename(p)))
 # 手の操作を入れて起動する（ショートカットにオプションを足さなくてよいように）
 with open(os.path.join(stage, "SRDDepth (手の操作).cmd"), "w", encoding="ascii", newline="\r\n") as f:
     f.write('@echo off\nstart "" "%~dp0SRDDepth.exe" -depth-hand\n')
@@ -107,14 +111,13 @@ parts = [
      "\n\n".join(open(os.path.join(site, "onnxruntime", n), encoding="utf-8", errors="replace").read() for n in ("LICENSE", "ThirdPartyNotices.txt"))),
     ("DirectML (DirectML.dll, Microsoft) - redistributed as part of the onnxruntime-directml package",
      "DirectML is distributed under the Microsoft DirectML license terms (https://www.nuget.org/packages/Microsoft.AI.DirectML/)."),
-    ("MediaPipe (Google) - Apache License 2.0\nhttps://github.com/google-ai-edge/mediapipe", dist_licenses("mediapipe-*.dist-info")),
-    ("MediaPipe Hand Landmarker model (hand_landmarker.task, Google) - Apache License 2.0\n"
+    ("MediaPipe Hands models (palm detection and hand landmarks, from hand_landmarker.task, Google) - Apache License 2.0\n"
+     "https://github.com/google-ai-edge/mediapipe\n"
      "Model card: https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Hand%20Tracking%20(Lite_Full)%20with%20Fairness%20Oct%202021.pdf",
      "Licensed under the Apache License, Version 2.0 (stated in the model card). See LICENSE in this package for the full text.\n"
-     "Used unchanged. Intended use per the model card: gesture recognition and hand control."),
-    ("absl-py - Apache License 2.0", dist_licenses("absl_py-*.dist-info")),
-    ("FlatBuffers - Apache License 2.0", dist_licenses("flatbuffers-*.dist-info")),
-    ("certifi - MPL-2.0 (https://github.com/certifi/python-certifi)", dist_licenses("certifi-*.dist-info")),
+     "Modified: the two TensorFlow Lite models in hand_landmarker.task were converted to ONNX (hand_palm.onnx, hand_lm.onnx)\n"
+     "by tools/depthcast/hand_tfl2onnx.py in the SRDDepth source. Weights are unchanged (float16). The MediaPipe runtime is not included.\n"
+     "Intended use per the model card: gesture recognition and hand control."),
     ("OpenCV - Apache License 2.0", dist_licenses("opencv_python_headless-*.dist-info")),
     ("NumPy - BSD 3-Clause and bundled libraries", dist_licenses("numpy-*.dist-info")),
     ("windows-capture - MIT", dist_licenses("windows_capture-*.dist-info")),

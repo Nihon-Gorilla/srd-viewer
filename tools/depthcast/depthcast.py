@@ -491,11 +491,12 @@ def main():
         import handnav
         m = handnav.find_hand_model()
         if not m:
-            print("[depthcast] selftest-hand: 手のモデル（models/hand_landmarker.task）が無い", flush=True); sys.exit(1)
+            print("[depthcast] selftest-hand: 手のモデル（models/hand_palm.onnx・hand_lm.onnx）が無い", flush=True); sys.exit(1)
         t = handnav.HandTracker(m)
         g = np.zeros((480, 640), np.uint8)
         t.image.detect(t._img(g))
-        print("[depthcast] selftest-hand: OK " + m, flush=True)
+        r = t.image.detect(t._img(g))
+        print(f"[depthcast] selftest-hand: OK {t.backend} {m}", flush=True)
         __import__("os")._exit(0)   # MediaPipe の後片付けが終了時に例外を出すので、そのまま終わる
     if a.url == "clips":  # 手元の動画（ドキュメント\SRDViewer\Clips）
         import clips

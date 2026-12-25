@@ -38,9 +38,8 @@ Hand control (ELF-MN1 camera, off by default)
     fist -> thumbs up: sound on/off
     fist -> open hand held 3 s: settings (push/pull = position, L-shape + wrist turn = depth, fist 2 s = save)
   H shows/hides the hand status. Mouse and keys keep working when the camera is unavailable.
-  Hand inference runs on this PC only; camera images are never sent anywhere. However, the bundled MediaPipe
-  (Google) sends performance and usage metrics of MediaPipe to Google while hand control is on (no images;
-  https://policies.google.com/privacy). Do not use hand control if you do not want this.
+  Hand inference runs on this PC only; neither camera images nor usage data are sent anywhere
+  (the hand models are Google's MediaPipe Hands converted to ONNX; the MediaPipe runtime is not included).
 
 Options
   -depth-url <URL>   first page to open (default https://www.tiktok.com/)
