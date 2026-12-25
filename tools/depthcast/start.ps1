@@ -14,21 +14,54 @@ $ErrorActionPreference = 'Stop'
 $log = Join-Path $env:LOCALAPPDATA 'SRDDepth'
 New-Item -ItemType Directory -Force $log | Out-Null
 
+# start.ps1 を同時に 2 つ動かさない（2026-12-25、2 か所から起動が重なって SRD につながらず落ちた）
+$mutex = New-Object System.Threading.Mutex($false, 'Local\SRDDepthStart')
+$got = $false
+try { $got = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }   # 前の start.ps1 が途中で落ちた
+if (-not $got) { Write-Host '別の start.ps1 が起動中です。終わるのを待ってから、もう一度実行してください'; exit 1 }
+try {
+
 # SRD は同時に 1 アプリしか動かない
 $other = Get-Process Riko, SRDMaps -ErrorAction SilentlyContinue
 if ($other -and -not $Preview) { throw "ほかの SRD アプリが動いています: $($other.Name -join ', ')。止めてから起動してください（または -Preview）" }
 
-$running = Get-CimInstance Win32_Process -Filter "name='python.exe'" | Where-Object { $_.CommandLine -like '*depthcast.py*' }
-if (-not $running) {
+function Get-DepthcastProcs {
+    Get-CimInstance Win32_Process -Filter "name='python.exe'" | Where-Object { $_.CommandLine -like '*depthcast.py*' }
+}
+# depthcast: venv の python は起動役と本体の 2 つに見える（親子）。親子をまとめて 1 組と数える
+$dc = @(Get-DepthcastProcs)
+$dcIds = $dc | ForEach-Object ProcessId
+$roots = @($dc | Where-Object { $dcIds -notcontains $_.ParentProcessId })
+$wantHand = [bool]$Hand
+$ok = $roots.Count -eq 1 -and ((-not $wantHand) -or ($dc | Where-Object { $_.CommandLine -like '*--hand*' }))
+if ($roots.Count -gt 1) { Write-Host "depthcast が $($roots.Count) 組動いていたので止めて 1 組にします" }
+elseif ($roots.Count -eq 1 -and -not $ok) { Write-Host 'depthcast が手なしで動いていたので、手ありで起動し直します' }
+if (-not $ok -and $dc) {
+    foreach ($p in $dc) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($p in $dc) { Wait-Process -Id $p.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+}
+if (-not $ok) {
     $env:PYTHONIOENCODING = 'utf-8'
     $dcArgs = @("`"$PSScriptRoot\depthcast.py`"", '--url', $Url)
     if ($Hand) { $dcArgs += '--hand' }
     Start-Process $Python -ArgumentList $dcArgs -WindowStyle Minimized `
         -RedirectStandardOutput "$log\depthcast.log" -RedirectStandardError "$log\depthcast.err.log"
-    Write-Host 'depthcast を起動'
-}
+    Write-Host ('depthcast を起動' + $(if ($Hand) { '（手あり）' } else { '' }))
+} else { Write-Host 'depthcast はもう動いています' }
 
-if (Get-Process SRDDepth -ErrorAction SilentlyContinue) { Write-Host 'SRDDepth はもう動いています'; exit 0 }
+# SRDDepth: 1 つだけ。動いているのに SRD のランタイムが無い（つながらず、小さい 2D の絵になっている）なら起動し直す
+$sd = @(Get-Process SRDDepth -ErrorAction SilentlyContinue)
+if ($sd.Count -eq 1 -and ($Preview -or (Get-Process xr_runtime_server -ErrorAction SilentlyContinue) -or ((Get-Date) - $sd[0].StartTime).TotalSeconds -lt 20)) {
+    Write-Host 'SRDDepth はもう動いています'; exit 0
+}
+if ($sd) {
+    Write-Host $(if ($sd.Count -gt 1) { "SRDDepth が $($sd.Count) つ動いていたので止めて起動し直します" } else { 'SRDDepth が SRD につながっていないので起動し直します' })
+    $sd | Stop-Process -Force -ErrorAction SilentlyContinue
+    $sd | ForEach-Object { Wait-Process -Id $_.Id -Timeout 10 -ErrorAction SilentlyContinue }
+}
+# ランタイムが閉じきる前に起動すると SRD につながらない（stop.ps1 の直後など）
+$t = 0
+while (-not $Preview -and (Get-Process xr_runtime_server -ErrorAction SilentlyContinue) -and $t -lt 15) { Start-Sleep 1; $t++ }
 if ($Preview) {
     Start-Process $Exe -ArgumentList '-depth-preview', '-screen-fullscreen', '0', '-screen-width', '540', '-screen-height', '1080'
     exit 0
@@ -46,3 +79,5 @@ foreach ($i in 1, 0) {
 }
 Start-Process $Exe
 Write-Host 'Radeon を選べなかったので既定の GPU で起動しました'
+
+} finally { $mutex.ReleaseMutex(); $mutex.Dispose() }

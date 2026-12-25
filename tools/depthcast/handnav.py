@@ -97,6 +97,19 @@ def find_hand_model():
     return None
 
 
+def runtime_running():
+    """SRD のランタイムが動いているか（Windows 以外・調べられない時は動いているとみなす）"""
+    if os.name != "nt":
+        return True
+    try:
+        import subprocess
+        r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq xr_runtime_server.exe", "/NH"], capture_output=True,
+                           text=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return "xr_runtime_server" in r.stdout
+    except Exception:
+        return True
+
+
 class ElfCamera:
     """OpenCV（Media Foundation）で生のまま読む。ffmpeg は要らない。同時に開けるのは 1 つのアプリだけ。"""
     def __init__(self):
@@ -111,7 +124,8 @@ class ElfCamera:
             if not cap.isOpened():
                 cap.release(); continue
             cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
-            for _ in range(4):
+            t_end = time.time() + 1.5          # 開いた直後は数コマ読めないことがある
+            while time.time() < t_end:
                 ok, f = cap.read()
                 if ok and f is not None and f.size == FB:
                     k = frame_kind(int(np.frombuffer(f.tobytes()[:2], "<u2")[0]))
@@ -200,6 +214,7 @@ class HandTracker:
         k = int(os.environ.get("HANDNAV_K", "51"))
         self.kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
         self.mode = os.environ.get("HANDNAV_PRE", "tophat")
+        self.pad = int(os.environ.get("HANDNAV_PAD", "0"))   # 試し: 96 で左手 ☝ は読めたが、右手 👇 を落とし誤送りが 1 つ出たので既定は 0
         self.last_ms = 0
         self.infer_ms = 0.0
         self.points = None
@@ -255,6 +270,10 @@ class HandTracker:
 
     def __call__(self, ir, t):
         g = self.cv2.rotate(self.pre((ir[HDR:] >> 8).astype(np.uint8)), self.cv2.ROTATE_90_COUNTERCLOCKWISE)  # 頭が上
+        if self.pad:
+            # 下に黒を足す。画面の下の端から出した手は手首が切れていて、MediaPipe が見つけられなかった
+            # （2026-12-25 の録画、左手 ☝: 指さしと読めたコマ 11% → 88%。ただし右手 👇 の送りが出なくなった）
+            g = self.cv2.copyMakeBorder(g, 0, self.pad, 0, 0, self.cv2.BORDER_CONSTANT, value=0)
         ms = max(int(t * 1000), self.last_ms + 1); self.last_ms = ms
         t0 = time.perf_counter()
         res = self._take(self.video.detect_for_video(self._img(g), ms), w=(g.shape[1], g.shape[0])); self.how = "video"
@@ -609,12 +628,23 @@ class HandNav:
         cam = ElfCamera()
         events, last_status = [], 0.0
         plog = None
+        seen = None
         if self.cfg.get("log_points"):
             d = os.path.join(os.environ.get("LOCALAPPDATA", "."), "SRDDepth")
             os.makedirs(d, exist_ok=True)
             plog = open(os.path.join(d, time.strftime("hand_%Y%m%d_%H%M%S.csv")), "w", encoding="utf-8")
             plog.write("t,shape,side,mode,cmds," + ",".join(f"x{i},y{i}" for i in range(21)) + "\n")
         while not self.stop_flag:
+            # SRD のランタイム（xr_runtime_server）が立ち上がりきる前にカメラを開くと、数コマで絵が来なくなり、
+            # そのあと開き直しても読めなかった（2026-12-25）。ランタイムが動いてから 5 秒待って開く
+            if not runtime_running():
+                seen = None
+                time.sleep(1)
+                continue
+            seen = seen or time.time()
+            if time.time() - seen < 5:
+                time.sleep(0.5)
+                continue
             idx = cam.open()
             if idx is None:
                 time.sleep(2)   # SRD のアプリが動き出すとカメラが出てくる
@@ -624,7 +654,8 @@ class HandNav:
             while not self.stop_flag:
                 fr = cam.read()
                 if fr is None:
-                    self.log("[hand] カメラが読めなくなりました。待ちます")
+                    self.log("[hand] カメラが読めなくなりました。開き直します")
+                    seen = time.time()          # 少し待ってから開き直す
                     break
                 kind, a = fr
                 if kind != KIND_IR:
