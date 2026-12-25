@@ -52,5 +52,5 @@ Logs: %USERPROFILE%\AppData\LocalLow\NihonGorilla\SRD Depth\ (Player.log, depthc
 Respect the rights of the videos you record or share.
 
 License: Apache License 2.0 (LICENSE). Third-party software: THIRD_PARTY_LICENSES.txt.
-Tutorial voice: VOICEVOX:冥鳴ひまり (Meimei Himari)
+Tutorial voice: an original voice made with Irodori-TTS (see THIRD_PARTY_LICENSES.txt)
 Source: https://github.com/Nihon-Gorilla/srd-viewer

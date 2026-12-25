@@ -14,7 +14,7 @@ venv depthdist: onnxruntime-directml opencv-python-headless numpy windows-captur
   depthcast\\depthcast.exe, _internal\\      取り込み・深度（SRDDepth.exe が起動する）
   depthcast\\models\\da2s_fp16.onnx          Depth Anything V2 Small（Apache-2.0）
   depthcast\\models\\hand_palm.onnx, hand_lm.onnx  MediaPipe Hands のモデルを ONNX にしたもの（Apache-2.0）。手の操作は既定で切ってある（-depth-hand）
-  depthcast\\models\\voice\\*.wav             手の操作の練習の声（make_tutorial_voice.py で VOICEVOX から作る）と合図の音
+  depthcast\\models\\voice\\*.wav             手の操作の練習の声（make_tutorial_voice.py で Irodori-TTS から作る）と合図の音
   SRDDepth (手の操作).cmd                    手の操作を入れて起動する
   README.txt / README.en.txt / LICENSE / THIRD_PARTY_LICENSES.txt
 """
@@ -127,8 +127,9 @@ parts = [
      "Modified: the two TensorFlow Lite models in hand_landmarker.task were converted to ONNX (hand_palm.onnx, hand_lm.onnx)\n"
      "by tools/depthcast/hand_tfl2onnx.py in the SRDDepth source. Weights are unchanged (float16). The MediaPipe runtime is not included.\n"
      "Intended use per the model card: gesture recognition and hand control."),
-] + ([("Tutorial voice (depthcast/models/voice/step*.wav, end.wav, lost.wav) - made with VOICEVOX",
-       voice_credit + "\nVOICEVOX: https://voicevox.hiroshiba.jp/ (each voice is used under its character's terms of use)")]
+] + ([("Tutorial voice (depthcast/models/voice/step*.wav, end.wav, lost.wav) - made with Irodori-TTS (MIT)",
+       voice_credit + "\nIrodori-TTS: https://github.com/Aratako/Irodori-TTS (code MIT), https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-4step (weights MIT)"
+       "\nQwen3-TTS: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign (Apache-2.0; used only to design the reference voice, not included)")]
      if voice_credit else []) + [
     ("OpenCV - Apache License 2.0", dist_licenses("opencv_python_headless-*.dist-info")),
     ("NumPy - BSD 3-Clause and bundled libraries", dist_licenses("numpy-*.dist-info")),

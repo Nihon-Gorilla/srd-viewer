@@ -62,5 +62,5 @@ SRDDepth の画面（ELF-MN1）での操作
 ほかの人の動画を撮影して SNS などに載せる時は、その動画の権利に気をつけてください。
 
 ライセンス: Apache License 2.0（LICENSE）。同梱のソフトウェアは THIRD_PARTY_LICENSES.txt。
-練習の声: VOICEVOX:冥鳴ひまり
+練習の声: Irodori-TTS で作った架空の声（THIRD_PARTY_LICENSES.txt 参照）
 ソース: https://github.com/Nihon-Gorilla/srd-viewer
