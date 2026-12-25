@@ -134,8 +134,19 @@ namespace SRDDepth
 
         float _soundAt = 3f;
 
+        bool _monoDone;
+        /// <summary>撮影用: -depth-mono で片目の絵を両目に出す（SRD の IsSRRenderingActive = false。視線追従は SDK 側で続く想定）。F9 で切り替え</summary>
+        void ApplyMono()
+        {
+            var m = FindAnyObjectByType<SRD.Core.SRDManager>();
+            if (m == null) return;
+            if (!_monoDone) { _monoDone = true; if (DepthBoot.Has("-depth-mono")) { m.IsSRRenderingActive = false; Hud("撮影用: 片目の絵（F9 で戻す）"); } }
+            if (Input.GetKeyDown(KeyCode.F9)) { m.IsSRRenderingActive = !m.IsSRRenderingActive; Hud(m.IsSRRenderingActive ? "立体に戻しました" : "撮影用: 片目の絵"); }
+        }
+
         void Update()
         {
+            ApplyMono();
             // depthcast は音の設定を知らないので、起動してしばらくは時々送る（depthcast の起動を待つ）
             if (_soundAt > 0 && Time.unscaledTime >= _soundAt)
             {

@@ -1,6 +1,6 @@
 {
     "name": "SRDDepth",
-    "references": ["SRDViewer.Calibration"],
+    "references": ["SRDViewer.Calibration", "Unity.jp.co.sony.srd"],
     "allowUnsafeCode": true,
     "autoReferenced": true
 }
