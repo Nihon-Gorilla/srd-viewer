@@ -93,8 +93,9 @@ for dp, _, fs in os.walk(stage):
 
 # 3. 説明とライセンス
 shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(stage, "LICENSE"))
-for n in ("README.txt", "README.en.txt"):
-    shutil.copy2(os.path.join(HERE, "dist", n), os.path.join(stage, n))
+for n in ("README.txt", "README.en.txt"):   # 版の表記 {VERSION} を入れる
+    data = open(os.path.join(HERE, "dist", n), "rb").read().replace(b"{VERSION}", ver.encode())
+    open(os.path.join(stage, n), "wb").write(data)
 
 site = os.path.join(os.path.dirname(sys.executable), "..", "Lib", "site-packages")
 

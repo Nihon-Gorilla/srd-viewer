@@ -1,5 +1,6 @@
 SRDDepth - Browser videos in 3D on the ELF-MN1
 ==============================================
+Version: {VERSION}
 
 Captures the video playing in Chrome (TikTok, Instagram, YouTube, ...), estimates depth
 with Depth Anything V2 Small, and shows it in 3D on the Sony Spatial Reality Display ELF-MN1.
@@ -54,3 +55,19 @@ Respect the rights of the videos you record or share.
 License: Apache License 2.0 (LICENSE). Third-party software: THIRD_PARTY_LICENSES.txt.
 Tutorial voice: an original voice made with Irodori-TTS (see THIRD_PARTY_LICENSES.txt)
 Source: https://github.com/Nihon-Gorilla/srd-viewer
+
+Changes
+  0.2.0 (2026-12-25)
+  - Hand control (off by default; start with "SRDDepth (手の操作).cmd"). The ELF-MN1 camera watches your hand for
+    next / previous video, switching sites, sound on/off, and adjusting position and 3D strength.
+    Every gesture starts with a brief fist, so ordinary hand movement does nothing.
+  - A 9-step hand tutorial on first use: recognized shapes turn green, finished parts get a check mark,
+    and the instructions are read aloud (V toggles the voice). Losing the hand resumes where you were.
+  - In settings mode, losing the hand for up to 0.8 s keeps the values.
+  - Hand inference runs only on this PC; no camera images or usage data are sent.
+  0.1.2 (2026-12-16)
+  - Less depth flicker; depth edges follow the video edges.
+  0.1.1 (2026-12-15)
+  - Fixed a black screen on start in some cases.
+  0.1.0 (2026-12-15)
+  - First release.
