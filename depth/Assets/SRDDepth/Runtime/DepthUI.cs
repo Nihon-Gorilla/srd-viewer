@@ -146,7 +146,7 @@ namespace SRDDepth
             _tutStep = Text("", new Vector2(0, tb.yMax - 4 * mm), 1.8f);
             _tutIcon = Text("", new Vector2(0, tb.yMax - 15 * mm), 9f);
             _tutTitle = Text("", new Vector2(0, tb.y + 20 * mm), 3.2f);
-            _tutText = Text("", new Vector2(0, tb.y + 12 * mm), 1.8f);
+            _tutText = Text("", new Vector2(0, tb.y + 12.5f * mm), 1.8f);
             _tutGaugeW = tb.width - 10 * mm;
             _tutTrack = Shape("TutTrack", RoundRect(new Vector2(_tutGaugeW, 1.6f * mm), 0.8f * mm), new Vector2(0, tb.y + 5 * mm), new Color(1, 1, 1, 0.15f), 2);
             _tutFill = Shape("TutFill", RoundRect(new Vector2(_tutGaugeW, 1.6f * mm), 0.8f * mm), new Vector2(0, tb.y + 5 * mm), Accent, 3);
@@ -262,6 +262,26 @@ namespace SRDDepth
             mr.sharedMaterial = NewMat(c, null, order);
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return mr.sharedMaterial;
+        }
+
+        /// <summary>日本語を n 文字ほどで折り返す（「、」「（」「 」の近くで切る）</summary>
+        static string Wrap(string s, int n)
+        {
+            var lines = new System.Collections.Generic.List<string>();
+            while (s.Length > n)
+            {
+                int cut = -1;
+                for (int i = System.Math.Min(n, s.Length - 1); i >= 6; i--)
+                {
+                    char c = s[i - 1];
+                    if (c == '、' || c == '。') { cut = i; break; }          // 「、」の後ろで切る
+                    if (s[i] == '（' || s[i] == '「') { cut = i; break; }    // 括弧の前で切る
+                }
+                if (cut < 0) cut = n;
+                lines.Add(s.Substring(0, cut).TrimEnd()); s = s.Substring(cut).TrimStart();
+            }
+            lines.Add(s);
+            return string.Join("\n", lines);
         }
 
         TextMesh Text(string s, Vector2 center, float heightMm)
@@ -413,7 +433,7 @@ namespace SRDDepth
                 _tutStep.text = $"手の操作の練習 {tut.i} / {tut.n}　（T キーで飛ばす）";
                 _tutIcon.text = tut.icon ?? "";
                 _tutTitle.text = tut.title ?? "";
-                _tutText.text = tut.text ?? "";
+                _tutText.text = Wrap(tut.text ?? "", 20);
                 var tg = Mathf.Clamp01(tut.g);
                 if (_tutFillT != null)
                 {

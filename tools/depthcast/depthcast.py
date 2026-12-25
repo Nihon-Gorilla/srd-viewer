@@ -480,7 +480,7 @@ def main():
     ap.add_argument("--dump", help="終わる時の 1 組を png に書き出す（確認用、拡張子なしの名前）")
     ap.add_argument("--seconds", type=float, default=0, help="この秒数で終わる（測定用）")
     ap.add_argument("--hand-tutorial", action="store_true",
-                    help="手の操作を、最初の練習から始める（練習は初回だけ自動で出る。操作バーの「練習」でも出せる）")
+                    help="手の操作を、最初の練習から始める（練習は初回だけ自動で出る。SRDDepth の T キーでも出せる）")
     ap.add_argument("--hand", action="store_true",
                     help="ELF-MN1 のカメラの手で操作する（handnav.py。指さし上下 = 次/前、左右 = サイト、パー = 位置・3D、グーパー = 音）。%%LOCALAPPDATA%%\\SRDDepth\\hand.json の {\"enabled\": true} でも入る")
     a = ap.parse_args()

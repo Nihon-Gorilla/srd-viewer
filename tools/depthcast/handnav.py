@@ -62,7 +62,7 @@ DEFAULTS = {
     "still_move": 0.25,       # 止めているとみなす動き（手のひらの幅）
     # モードに入るまで止める時間
     "hold_point": 0.25, "hold_peace": 0.2, "hold_rock": 0.5, "hold_thumb": 0.6, "hold_open": 0.3, "hold_gun": 0.3,
-    "tutorial_auto": False,   # 初回に手の操作の練習を自動で出す（練習の板が出る SRDDepth に入れ替えたら True に）
+    "tutorial_auto": True,    # 初回（hand_tutorial_done が無い時）に手の操作の練習を自動で出す
     "gate_fist_s": 0.2,       # グー経由: 操作の前にグーをこれだけ止める
     "gate_window_s": 1.0,     # グーを開いてから、目的の形になるまでの猶予
     "hold_settings": 3.0,     # パーをこれだけ止めたら設定モード（2026-12-25: L 字 1 秒は誤って入るのでやめた）
@@ -638,7 +638,7 @@ class Gestures:
         ja = {"next": "次", "prev": "前", "site +1": "サイト→", "site -1": "←サイト", "sound toggle": "音"}
         lines.append("直近: " + (" ".join(ja.get(e, e) for e in events[-4:]) or "-"))
         lines += ["", "どれも先にグー → 1 秒以内に形（グー 1 回で 1 回）",
-                  "☝=前  👇=次  ピース左右=サイト  👍=音  パー3秒=設定",
+                  "☝=前  ☟=次  ピース左右=サイト  親指を立てる=音  パー3秒=設定",
                   "設定中: パー押し引き=位置 L字回す=3D グー2秒=保存"]
         return {"g": round(float(g), 2), "t": "\n".join(lines)}
 
@@ -674,14 +674,15 @@ TUTORIAL_FLAG = "hand_tutorial_done"
 
 
 class Tutorial:
+    # 板の記号は BMP の文字だけ（SRDDepth の TextMesh はサロゲートペアの絵文字 👇 👍 を出せない）
     """最初の練習。1 操作ずつ形を見せ、実際にできたら次へ。練習中の操作は SRDDepth へ送らない（status だけ送る）。
     終わるか飛ばすと %LOCALAPPDATA%\\SRDDepth\\hand_tutorial_done を作り、次からは出ない。"""
     STEPS = [
         ("place", "✋", "手の置き場所", "画面から 20〜50cm、画面の中ほどに手を出す（手首まで写るように）"),
         ("prev", "✊ → ☝", "前の動画", "グーを少し止めて、人差し指を上に向けて止める"),
-        ("next", "✊ → 👇", "次の動画", "グーを少し止めて、人差し指を下に向けて止める"),
+        ("next", "✊ → ☟", "次の動画", "グーを少し止めて、人差し指を下に向けて止める"),
         ("site", "✊ → ✌ ↔", "サイトの切り替え", "グーを少し止めて、ピースを左か右へ動かす"),
-        ("sound", "✊ → 👍", "音のあり・なし", "グーを少し止めて、親指を立てて止める"),
+        ("sound", "✊ → 親指↑", "音のあり・なし", "グーを少し止めて、親指を立てて止める"),
         ("settings", "✊ → ✋", "設定モードに入る", "グーを少し止めて、パーを 3 秒動かさずに止める"),
         ("shift", "✋ ↕", "位置（設定の中）", "パーのまま、画面へ押す / 手前へ引く"),
         ("strength", "L ↻", "3D の強さ（設定の中）", "L 字にして、手首を右か左へ回す"),
@@ -733,7 +734,7 @@ class Tutorial:
     def view(self):
         n = len(self.STEPS)
         if self.i >= n:
-            return {"i": n, "n": n, "icon": "👍", "title": "おわり", "text": "これで全部です。操作バーの「練習」でいつでも見直せます", "g": 1.0}
+            return {"i": n, "n": n, "icon": "✔", "title": "おわり", "text": "これで全部です。T キーでいつでも見直せます", "g": 1.0}
         k, icon, title, text = self.STEPS[self.i]
         return {"i": self.i + 1, "n": n, "icon": icon, "title": title, "text": text, "g": round(float(self.prog), 2)}
 
@@ -751,7 +752,6 @@ class HandNav:
         self.stats = {"ir_frames": 0, "infer_ms": 0.0, "shape": None, "mode": None, "side": None}
         # 最初の練習: 初回（hand_tutorial_done が無い）か、cfg の tutorial が true の時
         self.tut = None
-        # tutorial_auto: 初回に自動で出す。練習の板が出る SRDDepth に入れ替えるまでは切っておく（古い SRDDepth では板が出ず、手が効かないように見える）
         self.want_tut = bool(self.cfg.get("tutorial")) or (self.cfg.get("tutorial_auto") and not os.path.exists(tutorial_flag_path()))
 
     def tutorial_toggle(self):
@@ -830,7 +830,13 @@ class HandNav:
                     g = Gestures(self.cfg)          # 練習のあとは新しく始める
                 if self.tut is not None:
                     tut = self.tut
-                    if tut.step(t, h):
+                    i0 = tut.i
+                    done = tut.step(t, h)
+                    self.stats.update(ir_frames=self.stats["ir_frames"] + 1, infer_ms=tracker.infer_ms,
+                                      shape=tut.g.shape, mode="練習", side=h and h["side"])
+                    if tut.i != i0:
+                        self.log(f"[hand] 練習 {i0 + 1} → {tut.i + 1} / {len(tut.STEPS)}")
+                    if done:
                         self._tut_finish("全部できた")
                     if t - last_status >= 0.1:
                         last_status = t
