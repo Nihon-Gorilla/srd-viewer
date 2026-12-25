@@ -705,12 +705,12 @@ class Tutorial:
         ("place", "open", "手の置き場所", "画面から 20〜50cm、中ほどに手を出す（手首まで写るように）"),
         ("prev", "fist → point_up", "前の動画", "グーのあと、人差し指を上に向けて止める"),
         ("next", "fist → point_down", "次の動画", "グーのあと、人差し指を下に向けて止める"),
-        ("site", "fist → peace ↔", "サイトの切り替え", "グーのあと、手のひらを自分に向けたピースを左か右へ動かす"),
+        ("site", "fist → peace ↔", "サイトの切り替え", "グーのあと、ピースを左か右へ動かす（手のひらは自分に向ける）"),
         ("sound", "fist → thumb", "音のあり・なし", "グーのあと、親指を立てて止める"),
         ("settings", "fist → open 3秒", "設定モードに入る", "グーのあと、パーを 3 秒動かさずに止める"),
         ("shift", "open ↕", "位置（設定の中）", "パーのまま、画面へ押す、手前へ引く（両方）"),
         ("strength", "L ↻", "3D の強さ（設定の中）", "L 字で、手首を右へ回す、左へ回す（両方）"),
-        ("save", "fist 2秒", "保存して出る", "グーを 2 秒止める（手を下ろすとやめて元に戻る）"),
+        ("save", "fist 2秒", "保存して出る", "グーを 2 秒止める（手を下ろすと、やめて元に戻る）"),
     ]
     # 押し引き・回転の合格: 前と後ろ（右と左）それぞれ、この量を 0.3 秒続ける。
     # 2026-12-25 の録画: パーを止めている時の 0.3 秒平均のずれは最大 0.07cm（1 コマなら 0.59cm）、
@@ -815,7 +815,7 @@ class Tutorial:
             stage, st = ("① 手を出して" if k == "place" else "① 形を作って"), 0
         gl = {"shift": "押す|引く", "strength": "右へ|左へ"}.get(k, "")
         return {"i": self.i + 1, "n": n, "icon": icon, "title": title, "text": text, "stage": stage, "s": st,
-                "g": round(float(self.prog), 2), "g2": round(float(self.g2), 2) if self.g2 is not None else -1, "gl": gl}
+                "g": round(float(self.prog), 2), "g2": round(float(self.g2 or 0.0), 2) if gl else -1, "gl": gl}
 
 
 def tutorial_flag_path():

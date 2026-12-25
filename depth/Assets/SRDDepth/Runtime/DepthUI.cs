@@ -293,7 +293,7 @@ namespace SRDDepth
             for (var i = _tutIcon.childCount - 1; i >= 0; i--) Destroy(_tutIcon.GetChild(i).gameObject);
             _iconMats.Clear(); _iconTexts.Clear();
             var toks = (spec ?? "").Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
-            const float handW = 9.5f, gap = 1.6f;
+            const float handW = 13f, gap = 1.6f;
             var widths = new List<float>();
             foreach (var t in toks) widths.Add(IsHand(t) ? handW : Mathf.Max(3.5f, t.Length * 3.6f));
             var total = 0f; foreach (var w in widths) total += w; total += gap * Mathf.Max(0, toks.Length - 1);
@@ -334,6 +334,7 @@ namespace SRDDepth
             var hand = new GameObject(kind).transform;
             hand.SetParent(_tutIcon, false);
             hand.localPosition = new Vector3(at.x * mm, at.y * mm, 0);
+            hand.localScale = Vector3.one * 1.35f;   // 図は高さ約 9mm で作ってあるので、板の上では約 12mm に
             var white = new Color(0.96f, 0.96f, 0.96f);
             var shade = new Color(0.62f, 0.64f, 0.68f);   // 手のひらの上に重なる親指（白の上で見えるように灰色）
             if (kind == "thumb")
@@ -391,6 +392,7 @@ namespace SRDDepth
                     if (s[i] == '（' || s[i] == '「') { cut = i; break; }    // 括弧の前で切る
                 }
                 if (cut < 0) cut = n;
+                if (s.Length - cut <= 2) break;   // 残りが 2 文字以下（「る」「）」など）なら折り返さない
                 lines.Add(s.Substring(0, cut).TrimEnd()); s = s.Substring(cut).TrimStart();
             }
             lines.Add(s);
@@ -533,7 +535,7 @@ namespace SRDDepth
             _statusAlpha = Mathf.MoveTowards(_statusAlpha, sv ? 1 : 0, Time.unscaledDeltaTime * 4f);
             var sa = Mathf.SmoothStep(0, 1, _statusAlpha);
             var gv = _board ? Mathf.Clamp01(surface.StatusGauge) : 0f;
-            _statusBg.color = new Color(0.03f, 0.03f, 0.04f, 0.9f * sa);
+            _statusBg.color = new Color(0.03f, 0.03f, 0.04f, 0.98f * sa);   // 合成は線形の色で行われるので、0.9 だと後ろが 3 割ほど透ける
             _gaugeTrack.color = new Color(1, 1, 1, (_board ? 0.15f : 0f) * sa);
             _gaugeFill.color = gv >= 1 ? new Color(0.3f, 0.9f, 0.5f, sa) : new Color(Accent.r, Accent.g, Accent.b, _board ? sa : 0);
             SetGauge(_gaugeFillT, 0, _gaugeW, gv);
@@ -549,7 +551,7 @@ namespace SRDDepth
                 _tutStep.text = $"手の操作の練習 {tut.i} / {tut.n}　（T キーで飛ばす）";
                 if (tut.icon != _tutIconSpec) BuildIcon(tut.icon);
                 _tutTitle.text = tut.title ?? "";
-                _tutText.text = Wrap(tut.text ?? "", 14);
+                _tutText.text = Wrap(tut.text ?? "", 16);
                 _tutStage.text = tut.stage ?? "";
                 _tutStage.color = tut.s >= 2 ? new Color(0.35f, 0.95f, 0.55f, ta) : tut.s == 1 ? new Color(1f, 0.85f, 0.3f, ta) : new Color(1, 1, 1, 0.7f * ta);
                 dual = tut.g2 >= 0 && !string.IsNullOrEmpty(tut.gl);
@@ -570,7 +572,7 @@ namespace SRDDepth
                 }
             }
             var single = ta * (dual ? 0 : 1); var two = ta * (dual ? 1 : 0);
-            _tutBg.color = new Color(0.04f, 0.04f, 0.05f, 0.92f * ta);
+            _tutBg.color = new Color(0.04f, 0.04f, 0.05f, 0.985f * ta);   // 同上（動画の字幕が透けて読みにくかった）
             _tutTrack.color = new Color(1, 1, 1, 0.15f * single);
             _tutFill.color = new Color(_tutFill.color.r, _tutFill.color.g, _tutFill.color.b, single);
             _tutTrackL.color = new Color(1, 1, 1, 0.15f * two); _tutTrackR.color = new Color(1, 1, 1, 0.15f * two);
