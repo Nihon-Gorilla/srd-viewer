@@ -63,6 +63,7 @@ namespace SRDDepth
         void Save()
         {
             Debug.Log($"[Depth] 手前 {_cfg.nearCm - _cfg.shiftCm:F2}cm 奥 {_cfg.farCm + _cfg.shiftCm:F2}cm サイト {_cfg.site}");
+            if (DepthBoot.Has("-depth-hand-port")) return;   // 確認用の窓は depth.json を書かない
             try { File.WriteAllText(CfgPath, JsonUtility.ToJson(_cfg, true)); } catch (Exception e) { Debug.LogWarning(e); }
         }
 
@@ -182,6 +183,7 @@ namespace SRDDepth
         /// <summary>ブラウザの操作を depthcast.py（127.0.0.1:9334）へ送る。</summary>
         public void Send(string cmd)
         {
+            if (DepthBoot.Has("-depth-hand-port")) return;   // 確認用の窓（別の番号で手の合図を受ける）は、動いている depthcast へ何も送らない
             try
             {
                 _udp ??= new System.Net.Sockets.UdpClient();
@@ -211,7 +213,7 @@ namespace SRDDepth
         // ---- 手の操作（depthcast.py --hand の handnav.py から UDP 127.0.0.1:9335）----
         // next / prev: 次・前の動画、site +1 / site -1: サイトを切り替え、sound toggle: 音、
         // adjust begin → shift <cm>（始めからの差）/ strength <倍率>（始めからの比）→ adjust end（保存）、hud <文字>: 表示だけ、
-        // status {"g":止めるゲージ 0〜1,"t":"文字"}: 認識の状態の板
+        // status {"g":止めるゲージ 0〜1,"t":"文字","s":"短い 2 行"}: 認識の状態の板（s があれば s を出す）
         public const int HandPort = 9335;
         System.Net.Sockets.UdpClient _handUdp;
         readonly System.Collections.Concurrent.ConcurrentQueue<string> _handCmds = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -223,9 +225,11 @@ namespace SRDDepth
         /// <summary>手の認識の状態（handnav が 10 回 / 秒送る。DepthUI が画面の上の板に出す）</summary>
         public string StatusText { get; private set; } = "";
         public float StatusGauge { get; private set; }
+        /// <summary>状態の板を出していない時に出す最小限の 1 行（設定モードの中だけ。handnav の m）</summary>
+        public string StatusMin { get; private set; } = "";
         public float StatusAt { get; private set; } = -100f;
-        [Serializable] public class HandTut { public int i, n; public string icon, title, text; public float g; }
-        [Serializable] class HandStatus { public float g; public string t; public HandTut tut; }
+        [Serializable] public class HandTut { public int i, n, s; public string icon, title, text, stage, gl; public float g, g2 = -1; }
+        [Serializable] class HandStatus { public float g; public string t, s, m; public HandTut tut; }
         /// <summary>手の操作の練習（handnav が status の tut で送る。n == 0 なら練習していない）</summary>
         public HandTut Tutorial { get; private set; }
 
@@ -233,7 +237,7 @@ namespace SRDDepth
         {
             try
             {
-                _handUdp = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, HandPort));
+                _handUdp = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, int.TryParse(DepthBoot.Arg("-depth-hand-port"), out var hp) ? hp : HandPort));
                 new System.Threading.Thread(() =>
                 {
                     var ep = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0);
@@ -292,7 +296,7 @@ namespace SRDDepth
                     case "status":
                         try
                         {
-                            var st = JsonUtility.FromJson<HandStatus>(arg); StatusText = st.t ?? ""; StatusGauge = st.g; StatusAt = Time.unscaledTime;
+                            var st = JsonUtility.FromJson<HandStatus>(arg); StatusText = !string.IsNullOrEmpty(st.s) ? st.s : (st.t ?? ""); StatusMin = st.m ?? ""; StatusGauge = st.g; StatusAt = Time.unscaledTime;
                             Tutorial = st.tut != null && st.tut.n > 0 ? st.tut : null;
                         }
                         catch { }

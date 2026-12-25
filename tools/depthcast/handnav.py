@@ -641,7 +641,30 @@ class Gestures:
                   "☝=前  ☟=次  ピース左右=サイト",
                   "親指を立てる=音  パー3秒=設定",
                   "設定中: パー押し引き=位置 L字回す=3D グー2秒=保存"]
-        return {"g": round(float(g), 2), "t": "\n".join(lines)}
+        # 短い 2 行（SRDDepth の動画の上の余白に収める。動画に重ねない）
+        recent = " ".join(ja.get(e, e) for e in events[-3:]) or "-"
+        l1 = (lines[0] if h is not None else "手: 見えていない") + f"   直近: {recent}"
+        if self.mode == "settings" and self.adj:
+            a = self.adj
+            left = max(0.0, c["settings_idle_s"] - (t - a["active"]))
+            l2 = f"設定: 位置 {a['shift']:+.2f}  3D ×{a['strength']:.2f}  グー2秒=保存（残{left:.0f}秒）"
+        elif aim:
+            l2 = f"止める: {aim}"
+        elif self.mode:
+            l2 = f"モード: {MODE_HUD[self.mode][:16]}"
+        else:
+            l2 = "先にグー → 1 秒以内に形（T キーで練習）"
+        # 板を出していない時の最小限（設定モードの中だけ）: 今どの値を変えているか
+        m = ""
+        if self.mode == "settings" and self.adj:
+            a = self.adj
+            if a["sub"] == "pos":
+                m = f"設定: 位置 {a['shift']:+.2f}cm（グー2秒で保存）"
+            elif a["sub"] == "depth":
+                m = f"設定: 3D ×{a['strength']:.2f}（グー2秒で保存）"
+            else:
+                m = "設定: パー押し引き=位置 / L字=3D"
+        return {"g": round(float(g), 2), "t": "\n".join(lines), "s": l1 + "\n" + l2, "m": m}
 
     def _enter_rest(self, t, m):
         """モードに入った時の基準。ふつうは今止まっている所。
@@ -675,69 +698,124 @@ TUTORIAL_FLAG = "hand_tutorial_done"
 
 
 class Tutorial:
-    # 板の記号は BMP の文字だけ（SRDDepth の TextMesh はサロゲートペアの絵文字 👇 👍 を出せない）
-    """最初の練習。1 操作ずつ形を見せ、実際にできたら次へ。練習中の操作は SRDDepth へ送らない（status だけ送る）。
-    終わるか飛ばすと %LOCALAPPDATA%\\SRDDepth\\hand_tutorial_done を作り、次からは出ない。"""
+    """最初の練習。1 操作ずつ、①形（グー → 目的の形）を認識したら「形 OK」、②操作ができたら「操作 OK」で次へ。①だけでは進まない。
+    練習中の操作は SRDDepth へ送らない（status だけ送る）。終わるか飛ばすと %LOCALAPPDATA%\\SRDDepth\\hand_tutorial_done を作り、次からは出ない。
+    icon は SRDDepth が図で描く手の名前（fist open point_up point_down peace thumb L）と、そのまま出す記号（→ ↔ ↕ ↻ 2秒）を空白で区切ったもの。"""
     STEPS = [
-        ("place", "✋", "手の置き場所", "画面から 20〜50cm、画面の中ほどに手を出す（手首まで写るように）"),
-        ("prev", "✊ → ☝", "前の動画", "グーを少し止めて、人差し指を上に向けて止める"),
-        ("next", "✊ → ☟", "次の動画", "グーを少し止めて、人差し指を下に向けて止める"),
-        ("site", "✊ → ✌ ↔", "サイトの切り替え", "グーを少し止めて、ピースを左か右へ動かす"),
-        ("sound", "✊ → 親指↑", "音のあり・なし", "グーを少し止めて、親指を立てて止める"),
-        ("settings", "✊ → ✋", "設定モードに入る", "グーを少し止めて、パーを 3 秒動かさずに止める"),
-        ("shift", "✋ ↕", "位置（設定の中）", "パーのまま、画面へ押す / 手前へ引く"),
-        ("strength", "L ↻", "3D の強さ（設定の中）", "L 字にして、手首を右か左へ回す"),
-        ("save", "✊ 2秒", "保存して出る", "グーを 2 秒止める（手を下ろすとやめて元に戻る）"),
+        ("place", "open", "手の置き場所", "画面から 20〜50cm、中ほどに手を出す（手首まで写るように）"),
+        ("prev", "fist → point_up", "前の動画", "グーのあと、人差し指を上に向けて止める"),
+        ("next", "fist → point_down", "次の動画", "グーのあと、人差し指を下に向けて止める"),
+        ("site", "fist → peace ↔", "サイトの切り替え", "グーのあと、手のひらを自分に向けたピースを左か右へ動かす"),
+        ("sound", "fist → thumb", "音のあり・なし", "グーのあと、親指を立てて止める"),
+        ("settings", "fist → open 3秒", "設定モードに入る", "グーのあと、パーを 3 秒動かさずに止める"),
+        ("shift", "open ↕", "位置（設定の中）", "パーのまま、画面へ押す、手前へ引く（両方）"),
+        ("strength", "L ↻", "3D の強さ（設定の中）", "L 字で、手首を右へ回す、左へ回す（両方）"),
+        ("save", "fist 2秒", "保存して出る", "グーを 2 秒止める（手を下ろすとやめて元に戻る）"),
     ]
+    # 押し引き・回転の合格: 前と後ろ（右と左）それぞれ、この量を 0.3 秒続ける。
+    # 2026-12-25 の録画: パーを止めている時の 0.3 秒平均のずれは最大 0.07cm（1 コマなら 0.59cm）、
+    # L 字を止めている時は最大 2.3°（1 コマなら 9.5°）。一瞬のぶれでは満たせない量にしてある
+    SHIFT_NEED = 0.45         # cm（手のひらの幅で約 ×1.23 / ×0.81。止めている時の 0.3 秒平均のずれの 6 倍）
+    STRENGTH_NEED = 1.3       # 倍（遊び 8° + 約 34° 回す）
+    HOLD = 0.3
 
     def __init__(self, cfg):
         self.g = Gestures(cfg)     # 練習用（コマンドは捨てる）
-        self.i, self.prog, self.t_ok, self.done_at = 0, 0.0, None, None
-        self.ev = []
+        self.i, self.prog, self.done_at = 0, 0.0, None
+        self._new_step()
+
+    def _new_step(self):
+        self.s1, self.prog, self.g2 = False, 0.0, None
+        self.vals = collections.deque()      # (t, 値) 押し引き・回転
+        self.v0 = None
+        self.best = [0.0, 0.0]               # 前 / 後ろ（右 / 左）に続けた量
+
+    def _gated(self):
+        g = self.g
+        return g.gate is not None and g.shape_t - g.gate <= g.c["gate_window_s"]
+
+    def _two_way(self, t, v, need):
+        """v の始めからの差が、+need 以上・-need 以下をそれぞれ HOLD 秒続いたか。（前のゲージ, 後ろのゲージ）"""
+        if self.v0 is None:
+            self.v0 = v
+        self.vals.append((t, v - self.v0))
+        while self.vals and self.vals[0][0] < t - self.HOLD:
+            self.vals.popleft()
+        if self.vals and t - self.vals[0][0] >= self.HOLD * 0.8:
+            lo = min(x for _, x in self.vals); hi = max(x for _, x in self.vals)
+            self.best[0] = max(self.best[0], lo)      # 0.3 秒ずっと + だった量
+            self.best[1] = max(self.best[1], -hi)     # 0.3 秒ずっと - だった量
+        return min(1.0, self.best[0] / need), min(1.0, self.best[1] / need)
 
     def step(self, t, h):
         """1 コマ進める。終わったら True"""
         cmds = self.g.step(t, h)
+        g = self.g
         key = self.STEPS[self.i][0] if self.i < len(self.STEPS) else None
         ok = False
         if key == "place":
-            good = h is not None and h["size"] >= self.g.c["min_size"] and 0.15 < h["palm"][1] / 480.0 < 0.85
+            self.s1 = self.s1 or h is not None
+            good = h is not None and h["size"] >= g.c["min_size"] and 0.15 < h["palm"][1] / 480.0 < 0.85
             self.prog = max(0.0, min(1.0, self.prog + (1 / 30 if good else -1 / 15)))   # 1 秒続けば OK
             ok = self.prog >= 1.0
-        elif key in ("prev", "next"):
-            ok = key in cmds
-        elif key == "site":
-            ok = any(c.startswith("site") for c in cmds)
-        elif key == "sound":
-            ok = "sound toggle" in cmds
-        elif key == "settings":
-            ok = "adjust begin" in cmds
-        elif key in ("shift", "strength", "save"):
-            if self.g.mode != "settings" and not any(c.startswith("hud 決定") for c in cmds):
-                self.i, self.prog = 5, 0.0          # 設定から出てしまった → 入るところからやり直し
-                return False
-            a = self.g.adj or {}
-            if key == "shift":
-                ok = abs(a.get("shift", 0.0)) >= 0.3
-            elif key == "strength":
-                ok = abs(math.log(max(a.get("strength", 1.0), 1e-3))) >= math.log(1.3)
+        elif key in ("prev", "next", "site", "sound", "settings"):
+            want = {"prev": "point", "next": "point", "site": "peace", "sound": "thumb", "settings": "open"}[key]
+            if g.shape == want and (self._gated() or g.mode is not None):
+                self.s1 = True
+            if key in ("prev", "next"):
+                ok = key in cmds
+            elif key == "site":
+                ok = any(c.startswith("site") for c in cmds)
+            elif key == "sound":
+                ok = "sound toggle" in cmds
             else:
+                ok = "adjust begin" in cmds
+            self.prog = 1.0 if ok else (g.status(t, h, [])["g"] if self.s1 else 0.0)
+        elif key in ("shift", "strength", "save"):
+            if g.mode != "settings" and not any(c.startswith("hud 決定") for c in cmds):
+                self.i = 5                           # 設定から出てしまった → 入るところからやり直し
+                self._new_step()
+                return False
+            a = g.adj or {}
+            if key == "shift":
+                self.s1 = self.s1 or a.get("sub") == "pos"
+                f, b = self._two_way(t, a.get("shift", 0.0), self.SHIFT_NEED) if self.s1 else (0.0, 0.0)
+                self.prog, self.g2 = f, b
+                ok = f >= 1.0 and b >= 1.0
+            elif key == "strength":
+                self.s1 = self.s1 or a.get("sub") == "depth"
+                v = math.log(max(a.get("strength", 1.0), 1e-3))
+                f, b = self._two_way(t, v, math.log(self.STRENGTH_NEED)) if self.s1 else (0.0, 0.0)
+                self.prog, self.g2 = f, b
+                ok = f >= 1.0 and b >= 1.0
+            else:
+                self.s1 = self.s1 or g.shape == "fist"
                 ok = any(c.startswith("hud 決定") for c in cmds)
-        if key != "place":
-            self.prog = self.g.status(t, h, [])["g"] if not ok else 1.0
+                self.prog = 1.0 if ok else (min(1.0, (t - g.shape_t) / g.c["settings_exit_fist_s"]) if g.shape == "fist" else 0.0)
         if ok:
             self.i += 1
-            self.prog = 0.0
+            self._new_step()
+            self.ok_at = t
             if self.i >= len(self.STEPS):
                 self.done_at = t
         return self.done_at is not None and t - self.done_at > 2.5
 
-    def view(self):
+    def view(self, t=None):
         n = len(self.STEPS)
         if self.i >= n:
-            return {"i": n, "n": n, "icon": "✔", "title": "おわり", "text": "これで全部です。T キーでいつでも見直せます", "g": 1.0}
+            return {"i": n, "n": n, "icon": "thumb", "title": "おわり", "text": "これで全部です。T キーでいつでも見直せます",
+                    "stage": "操作 OK", "s": 2, "g": 1.0, "g2": -1, "gl": ""}
         k, icon, title, text = self.STEPS[self.i]
-        return {"i": self.i + 1, "n": n, "icon": icon, "title": title, "text": text, "g": round(float(self.prog), 2)}
+        just = getattr(self, "ok_at", None) is not None and t is not None and t - self.ok_at < 1.0 and self.i > 0
+        if just:
+            stage, st = "前の操作 OK", 2
+        elif self.s1:
+            stage, st = "① 形 OK → ② 操作して", 1
+        else:
+            stage, st = ("① 手を出して" if k == "place" else "① 形を作って"), 0
+        gl = {"shift": "押す|引く", "strength": "右へ|左へ"}.get(k, "")
+        return {"i": self.i + 1, "n": n, "icon": icon, "title": title, "text": text, "stage": stage, "s": st,
+                "g": round(float(self.prog), 2), "g2": round(float(self.g2), 2) if self.g2 is not None else -1, "gl": gl}
 
 
 def tutorial_flag_path():
@@ -843,7 +921,7 @@ class HandNav:
                         last_status = t
                         try:
                             st = tut.g.status(t, h, [])
-                            st["tut"] = tut.view()
+                            st["tut"] = tut.view(t)
                             self.on_cmd("status " + json.dumps(st, ensure_ascii=False))
                         except Exception:
                             pass

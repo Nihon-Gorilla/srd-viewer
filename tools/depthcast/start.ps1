@@ -1,7 +1,7 @@
 ﻿# 動画の深度ビューアを起動する: 専用 Chrome + depthcast.py（取り込み・深度）+ SRDDepth.exe（ELF-MN1 に表示）
 #   powershell -ExecutionPolicy Bypass -File tools\depthcast\start.ps1 [-Url https://www.tiktok.com/] [-Preview]
 # -Hand: ELF-MN1 のカメラの手で操作する（handnav.py。どれも先にグー → 1 秒以内に形: ☝ = 前、👇 = 次、ピース左右 = サイト、👍 = 音、パー 3 秒 = 設定（パー押し引き = 位置、L 字を回す = 3D、グー 2 秒 = 保存））
-# -HandTutorial: 手の操作の練習から始める / -Mono: 撮影用に片目の絵を両目に出す（F9 で切り替え）
+# -HandTutorial: 手の操作の練習から始める / -HandBoard: 認識の状態の板を出す（H キー）/ -Mono: 撮影用に片目の絵を両目に出す（F9 で切り替え）
 # -Preview: SRD に接続しない確認用の窓（ほかの SRD アプリが動いていても使える）
 # 止める: tools\depthcast\stop.ps1
 param(
@@ -9,6 +9,7 @@ param(
     [switch]$Preview,
     [switch]$Hand,
     [switch]$HandTutorial,   # 手の操作の練習から始める（練習は初回だけ自動で出る。SRDDepth の T キーでも出せる）
+    [switch]$HandBoard,      # 手の認識の状態の板を出す（既定は出さない。SRDDepth の H キーでも切り替え）
     [switch]$Mono,           # 撮影用: 片目の絵を両目に出す（SRDDepth の F9 で立体と切り替え）
     [string]$Python = "$PSScriptRoot\..\..\..\venvs\depth\Scripts\python.exe",
     [string]$Exe = "$PSScriptRoot\..\..\depth\Builds\SRDDepth\SRDDepth.exe"
@@ -74,7 +75,7 @@ if ($Preview) {
 # ELF-MN1 がつながっている Radeon で描く（2070 で描くと GPU 間のコピーが増える）。番号の順は変わりうるので Player.log で確かめる
 $plog = "$env:USERPROFILE\AppData\LocalLow\NihonGorilla\SRD Depth\Player.log"
 foreach ($i in 1, 0) {
-    $exeArgs = @('-force-device-index', $i); if ($Mono) { $exeArgs += '-depth-mono' }
+    $exeArgs = @('-force-device-index', $i); if ($Mono) { $exeArgs += '-depth-mono' }; if ($HandBoard) { $exeArgs += '-depth-hand-board' }
     Start-Process $Exe -ArgumentList $exeArgs
     Start-Sleep 8
     $r = Select-String -Path $plog -Pattern 'Renderer:' -ErrorAction SilentlyContinue | Select-Object -First 1
