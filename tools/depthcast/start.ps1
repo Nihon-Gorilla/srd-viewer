@@ -1,6 +1,6 @@
 ﻿# 動画の深度ビューアを起動する: 専用 Chrome + depthcast.py（取り込み・深度）+ SRDDepth.exe（ELF-MN1 に表示）
 #   powershell -ExecutionPolicy Bypass -File tools\depthcast\start.ps1 [-Url https://www.tiktok.com/] [-Preview]
-# -Hand: ELF-MN1 のカメラの手で操作する（handnav.py。形を作って止めてから動かす: ☝ / 👇 で止める = 次/前、ピース左右 = サイト、親指 = 音、L 字 1 秒 = 設定（パー押し引き = 位置、L 字を回す = 3D、グー = 決定））
+# -Hand: ELF-MN1 のカメラの手で操作する（handnav.py。どれも先にグー → 1 秒以内に形: ☝ = 前、👇 = 次、ピース左右 = サイト、👍 = 音、パー 3 秒 = 設定（パー押し引き = 位置、L 字を回す = 3D、グー 2 秒 = 保存））
 # -Preview: SRD に接続しない確認用の窓（ほかの SRD アプリが動いていても使える）
 # 止める: tools\depthcast\stop.ps1
 param(

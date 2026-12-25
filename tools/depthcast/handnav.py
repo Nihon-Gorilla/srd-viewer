@@ -7,14 +7,16 @@ ELF-MN1 は SRD のアプリが動いている間だけ USB カメラ「SR Displ
 誤認を減らすため「形を作って止める（モードに入る）→ その形のまま動かす（操作）」の 2 段にしている。
 手を出しただけ・動かしただけでは何も起きない。向きは見ている人から見た向き。右手でも左手でも同じ。
 
+  どの操作も、先にグーを 0.2 秒 → 1 秒以内に目的の形（グー 1 回で操作 1 回。グーを経ない形は何もしない）
   形（止める時間）            動き                                   操作
-  指さし ☝（0.4 秒）          指を上に向けて止める / 下に向けて止める 次 / 前の動画（止めるごとに 1 回）
-  ピース ✌（0.3 秒）          左へ / 右へ                            次 / 前のサイト（TikTok → Shorts → 手元の動画）
-  親指 👍（0.8 秒）            そのまま                               音のあり・なし（形を変えるまで 1 回）
-  L 字（親指＋人差し指、1 秒） そのまま                               設定モードに入る
+  指さし ☝（0.25 秒）         指を上に向けて止める / 下に向けて止める 前 / 次の動画（☝ = 前、👇 = 次）
+  ピース ✌（0.2 秒）          左へ / 右へ                            次 / 前のサイト（TikTok → Shorts → 手元の動画）
+  親指 👍（0.6 秒）            そのまま                               音のあり・なし
+  パー ✋（3 秒、ほぼ動かさず）そのまま                               設定モードに入る
     設定中 パー ✋             押す / 引く                            奥へ / 手前へ
     設定中 L 字                手首を右へ回す / 左へ回す              3D を強く / 弱く
-    設定中 グー ✊ / 手を下ろす / 5 秒そのまま                        決めて（保存して）出る
+    設定中 グー ✊（2 秒）                                            決めて保存して出る（握り始める前の値）
+    設定中 手を下ろす / 10 秒そのまま                                 やめる（入る前の値に戻す）
 
 ピースの左右: 止まった所（基準）から 0.6 秒以内に手のひらの幅の 0.85 倍離れたら送る。向きは離れた向き。
 送ったあとは指が止まるまで次を受け付けない（止まった所が新しい基準）。指を基準へ戻す動きは数えない。
@@ -59,12 +61,18 @@ DEFAULTS = {
     "leave_s": 0.3,           # 別の形がこれだけ続いたらモードを抜ける
     "still_move": 0.25,       # 止めているとみなす動き（手のひらの幅）
     # モードに入るまで止める時間
-    "hold_point": 0.4, "hold_peace": 0.3, "hold_rock": 0.5, "hold_thumb": 0.8, "hold_open": 0.3, "hold_gun": 1.0,
+    "hold_point": 0.25, "hold_peace": 0.2, "hold_rock": 0.5, "hold_thumb": 0.6, "hold_open": 0.3, "hold_gun": 0.3,
+    "gate_fist_s": 0.2,       # グー経由: 操作の前にグーをこれだけ止める
+    "gate_window_s": 1.0,     # グーを開いてから、目的の形になるまでの猶予
+    "hold_settings": 3.0,     # パーをこれだけ止めたら設定モード（2026-12-25: L 字 1 秒は誤って入るのでやめた）
+    "calm_move": 0.25,        # 止めている間に手のひらが動いてよい量（手のひらの幅に対して）
+    "calm_size": 0.15,        # 手の幅（遠近）が変わってよい割合
+    "calm_deg": 15.0,         # 手の傾きが変わってよい角度
     # スワイプ（指先の動き ÷ 手のひらの幅）
     "swipe_window_s": 0.45,
     "dir_up_deg": 35.0,       # 送り: 人差し指が真上からこの角度までなら ☝
     "dir_down_deg": 145.0,    # これより下向きなら 👇
-    "dir_hold_s": 0.3,        # その向きでこれだけ続いたら送る
+    "dir_hold_s": 0.15,       # その向きでこれだけ続いたら送る
     "swipe_v": 1.2,           # 指さしの上下
     "swipe_h": 0.85,          # ピースの左右（カメラの端に近いと大きく動かせないので小さめ。斜めでも左右の分で数える）
     "swipe_axis_ratio": 1.2,  # 上下: 上下の動きが左右の何倍以上か
@@ -74,15 +82,16 @@ DEFAULTS = {
     "nav_fist_s": 2.0,        # 送りのモード中、グーなどに見えてもこれだけは抜けない
     "stroke_s": 0.6,          # 基準を離れてからこの時間内に届かなければ、ゆっくり動いただけとみなす
     "return_s": 0.9,          # 送ってからこの時間内の反対向きの送りは数えない（向こう側で少し止まってから戻した時）
-    "up": "next", "down": "prev", "left": "site +1", "right": "site -1",
+    # 2026-12-25: ☝ = 前、👇 = 次（ブラウザで下へ送る向きに合わせた）
+    "up": "prev", "down": "next", "left": "site +1", "right": "site -1",
     # パーの押し引き
     "shift_cm_per_ln": 3.0,   # 手のひらの幅が e 倍になったら 3cm 奥へ
     "shift_dead": 0.06,       # 幅の比の対数の遊び（≒ 6%）
     # 設定モード（L 字を 1 秒止めて入る）。中ではパーの押し引き = 位置、L 字の回転 = 3D の強さ
     "rot_deg_per_double": 90.0,   # L 字をこれだけ回すと 3D が 2 倍（右回り = 強く）
     "rot_dead_deg": 8.0,          # 回転の遊び
-    "settings_idle_s": 5.0,       # 何もしないままこれだけたったら設定を抜けて保存
-    "settings_exit_fist_s": 0.3,  # グーをこれだけ続けたら設定を抜けて保存
+    "settings_idle_s": 10.0,      # 何もしないままこれだけたったら、入る前の値に戻して抜ける（保存しない）
+    "settings_exit_fist_s": 2.0,  # グーをこれだけ止めたら決定（保存）。これだけが保存
     "sound_repeat_s": 1.5,
     "log_points": False,      # 21 点の記録（%LOCALAPPDATA%\\SRDDepth\\hand_*.csv）
 }
@@ -306,11 +315,11 @@ class HandTracker:
 
 
 OPP = {"up": "down", "down": "up", "left": "right", "right": "left"}
-MODE_OF = {"point": "nav", "peace": "site", "thumb": "sound", "gun": "settings"}
+MODE_OF = {"point": "nav", "peace": "site", "thumb": "sound", "open": "settings"}
 # 2026-12-25: 位置（パー）と 3D の強さ（L 字）は、設定モード（L 字を 1 秒止める）の中だけで変える。ピンチはやめて L 字の回転に
 # 音は 2026-12-16 にコルナから親指 👍 に変えた（左手のコルナは IR で 21 点が取れなかった）
 MODE_HUD = {"nav": "送り（上下）", "site": "サイト（左右）",
-            "settings": "設定: パー押し引き=位置 / L字を回す=3D / グーで決定"}
+            "settings": "設定: パー押し引き=位置 / L字を回す=3D / グー2秒で保存"}
 SUB_HUD = {"pos": "位置（パーで押し引き）", "depth": "3D の強さ（L字を回す）"}
 
 
@@ -332,18 +341,25 @@ class Gestures:
         self.rest, self.left_at = None, None
         self.home = None           # 送った時の基準（戻ってきたら次を受け付ける）
         self.track = collections.deque()   # 形に関係なく指先の位置 (t, x, y, size)、2 秒分
+        self.calm = collections.deque()    # 設定モードに入る判定用 (t, 形, palm_x, palm_y, size, angle)、4 秒分
         self.adj = None
         self.zone, self.zone_t, self.zone_done = None, 0.0, False   # 送り: 指の向き（up / down / None）
+        self.gate = None           # グーを開いた時刻（グー経由の操作の起点）
+        self.gate_block = False    # 設定の決定に使ったグーは、次の操作の起点にしない
         self.sound_done = False
         self.sound_at = -1e9
 
-    def _leave(self, out):
+    def _leave(self, out, cancel=False):
+        """設定モードなどを抜ける。cancel: 設定を入る前の値に戻してから終える（保存されるのは元の値）"""
         if self.adj is not None:
+            if cancel:
+                out += ["shift 0.0", "strength 1.0"]
             out.append("adjust end")
         self.adj = None
         self.mode = None
         self.armed = False
         self.hist.clear()
+        self.calm.clear()          # 抜けた直後にパーのままでも、すぐまた入らない
 
     def _still(self, t, span, key=(1, 2)):
         """直近 span 秒、手（指先 or 手のひらの中心）が止まっているか"""
@@ -359,8 +375,10 @@ class Gestures:
         c, out = self.c, []
         if h is None or h["size"] < c["min_size"]:
             self.lost += 1
-            if self.lost >= 6:     # 0.2 秒見えなければ手が離れた
-                self._leave(out)
+            if self.lost >= 6:     # 0.2 秒見えなければ手が離れた（設定中なら元の値に戻す）
+                if self.adj is not None:
+                    out.append("hud 設定をやめました（元の値）")
+                self._leave(out, cancel=True)
                 self._reset()
                 self.ret = None
             return out
@@ -373,6 +391,13 @@ class Gestures:
         else:
             self.cand, self.cand_n = h["shape"], 1
         if self.cand != self.shape and self.cand_n >= c["shape_frames"]:
+            # グー経由: グーを gate_fist_s 以上止めてから開いた時だけ、次の形で 1 回操作できる
+            if self.shape == "fist":
+                if not self.gate_block and t - self.shape_t >= c["gate_fist_s"]:
+                    self.gate = t
+                self.gate_block = False
+            elif self.gate is not None and self.cand not in ("other", "fist") and t - self.gate > c["gate_window_s"]:
+                self.gate = None        # 猶予を過ぎてから形が変わった
             self.shape, self.shape_t = self.cand, t
             self.sound_done = False if self.shape != "thumb" else self.sound_done
             if self.mode is None:
@@ -383,6 +408,9 @@ class Gestures:
         while self.hist and t - self.hist[0][0] > 1.0:
             self.hist.popleft()
         self.track.append((t, h["tip"][0], h["tip"][1], h["size"]))
+        self.calm.append((t, h["shape"], h["palm"][0], h["palm"][1], h["size"], h["angle"]))
+        while self.calm and t - self.calm[0][0] > 4.0:
+            self.calm.popleft()
         while self.track and t - self.track[0][0] > 2.0:
             self.track.popleft()
 
@@ -399,16 +427,20 @@ class Gestures:
                 self.other_since = self.other_since or t
                 if t - self.other_since >= c["leave_s"]:
                     self._leave(out)
-        if self.mode is None and self.shape in MODE_OF:
+        gated = self.gate is not None and self.shape_t - self.gate <= c["gate_window_s"]
+        if self.mode is None and self.shape in MODE_OF and gated:
             m = MODE_OF[self.shape]
-            if self._still(t, c["hold_" + self.shape], (4, 5) if m == "settings" else (1, 2)):
+            held = (self._calm_for(t) >= c["hold_settings"]) if m == "settings" else self._still(t, c["hold_" + self.shape])
+            if held:
                 if m == "sound":
                     if not self.sound_done and t - self.sound_at >= c["sound_repeat_s"]:
                         out.append("sound toggle")
                         self.sound_done, self.sound_at = True, t   # 形を変えるまで 1 回だけ
+                        self.gate = None                           # グー 1 回で操作 1 回
                 else:
                     self.mode, self.other_since = m, None
                     self.armed = False
+                    self.gate = None
                     if m in ("nav", "site"):
                         self._enter_rest(t, m)
                     out.append("hud " + MODE_HUD[m])
@@ -431,9 +463,10 @@ class Gestures:
             if z != self.zone:
                 self.zone, self.zone_t, self.zone_done = z, t, False
             elif z and not self.zone_done and t - self.zone_t >= c["dir_hold_s"]:
-                self.zone_done = True       # 向きを変える（横・反対・手を下ろす）までもう送らない
+                self.zone_done = True
                 if c.get(z):
                     out.append(c[z])
+                self._leave(out)            # グー 1 回で 1 回。続けて送る時はもう一度グーから
             return out
         if self.mode == "site":
             # 止まった所（基準）からどれだけ離れたかで決める。戻す動きは基準へ近づく動きなので数えない
@@ -473,18 +506,30 @@ class Gestures:
                     self.ret = (d, t + c["return_s"])
                     if c.get(d):
                         out.append(c[d])
+                self._leave(out)            # グー 1 回で 1 回
         return out
 
     def _settings(self, t, h):
         """設定モードの中。パーを止める → 押し引きで位置。L 字 → 回して 3D の強さ。グー・5 秒何もしない・手を下ろすで決定。
         値は設定に入った時からの差で送る（SRDDepth は adjust begin の時の値に足す / 掛ける）。"""
         c, a, out = self.c, self.adj, []
+        a.setdefault("vals", collections.deque()).append((t, a["shift"], a["strength"]))
+        while a["vals"] and t - a["vals"][0][0] > 4.0:
+            a["vals"].popleft()
         if self.shape == "fist" and t - self.shape_t >= c["settings_exit_fist_s"]:
-            self._leave(out); out.append("hud 決定")
+            # 握る途中の動きで値が動くので、握り始める少し前の値で決める
+            t0 = self.shape_t - 0.3
+            v = [e for e in a["vals"] if e[0] <= t0]
+            sh, st = (v[-1][1], v[-1][2]) if v else (a["shift"], a["strength"])
+            out += [f"shift {sh}", f"strength {st}"]
+            self._leave(out); out.append("hud 決定（保存しました）")
+            self.gate_block = True
             return out
         if t - a["active"] >= c["settings_idle_s"]:
-            self._leave(out); out.append("hud 決定（5 秒そのまま）")
+            self._leave(out, cancel=True); out.append("hud 設定をやめました（元の値）")
             return out
+        if self.shape == "fist":
+            return out             # グーを止めている間（決定待ち）は何も変えない
         want = {"open": "pos", "gun": "depth"}.get(self.shape)
         if want != a["sub"]:
             # パー / L 字を少し止めたら、その時の手を基準にして始める。ほかの形の間は何も変えない
@@ -526,6 +571,27 @@ class Gestures:
             out.append(f"{cmd} {val}")
         return out
 
+    def _calm_for(self, t):
+        """パーのまま手がほぼ動かずにいる時間（秒）。位置・手の幅・傾きのどれかが動いたら、そこから数え直す。
+        パー以外に見えたコマが 0.2 秒（6 コマ）続いたらそこで切る（1〜2 コマの見誤りは許す）"""
+        c = self.c
+        if not self.calm or self.calm[-1][1] != "open":
+            return 0.0
+        _, _, x, y, sz, ang = self.calm[-1]
+        since, other = self.calm[-1][0], 0
+        for e in reversed(self.calm):
+            if e[1] != "open":
+                other += 1
+                if other >= 6:
+                    break
+                continue
+            other = 0
+            if (math.hypot(e[2] - x, e[3] - y) / sz > c["calm_move"] or abs(math.log(e[4] / sz)) > c["calm_size"]
+                    or abs((e[5] - ang + 180) % 360 - 180) > c["calm_deg"]):
+                break
+            since = e[0]
+        return t - since
+
     def _still_for(self, t):
         """今の形で、手がどれだけ止まっているか（秒）。止めるゲージ用"""
         if not self.hist:
@@ -552,25 +618,27 @@ class Gestures:
         g, aim = 0.0, ""
         if self.mode is None and self.shape in MODE_OF and h is not None:
             m = MODE_OF[self.shape]
-            g = min(1.0, self._still_for(t) / c["hold_" + self.shape])
+            g = min(1.0, (self._calm_for(t) / c["hold_settings"]) if m == "settings" else (self._still_for(t) / c["hold_" + self.shape]))
             aim = {"nav": "送り", "site": "サイト", "sound": "音", "settings": "設定"}[m]
             if m == "sound" and self.sound_done:
                 aim, g = "音（済み）", 1.0
+            if not (self.gate is not None and self.shape_t - self.gate <= c["gate_window_s"]):
+                aim, g = aim + "（先にグーを 0.2 秒）", 0.0
             lines.append(f"止める: {aim}")
         if self.mode == "settings" and self.adj:
             a = self.adj
             left = max(0.0, c["settings_idle_s"] - (t - a["active"]))
             lines.append(f"モード: 設定 {SUB_HUD.get(a['sub'], '')}")
-            lines.append(f"位置 {a['shift']:+.2f}cm  3D ×{a['strength']:.2f}  あと{left:.0f}秒で決定")
+            lines.append(f"位置 {a['shift']:+.2f}cm  3D ×{a['strength']:.2f}  グー2秒で保存（あと{left:.0f}秒でやめる）")
         elif self.mode:
             lines.append(f"モード: {MODE_HUD[self.mode][:12]}" + ("" if self.mode not in ("nav", "site") or self.armed else "（止めて）"))
         else:
             lines.append("モード: なし")
         ja = {"next": "次", "prev": "前", "site +1": "サイト→", "site -1": "←サイト", "sound toggle": "音"}
         lines.append("直近: " + (" ".join(ja.get(e, e) for e in events[-4:]) or "-"))
-        lines += ["", "☝止める=次  👇止める=前  ピース0.3秒=サイト",
-                  "親指0.8秒=音  L字1秒=設定",
-                  "設定中: パー押し引き=位置 L字回す=3D グー=決定"]
+        lines += ["", "どれも先にグー → 1 秒以内に形（グー 1 回で 1 回）",
+                  "☝=前  👇=次  ピース左右=サイト  👍=音  パー3秒=設定",
+                  "設定中: パー押し引き=位置 L字回す=3D グー2秒=保存"]
         return {"g": round(float(g), 2), "t": "\n".join(lines)}
 
     def _enter_rest(self, t, m):
